@@ -16,9 +16,7 @@
 # next.js
 /.next/
 /out/
-
-# production
-/build
+/build/
 
 # misc
 .DS_Store
@@ -36,7 +34,7 @@ yarn-error.log*
 .env*
 
 # vercel
-.vercel
+/.vercel
 
 # typescript
 *.tsbuildinfo
