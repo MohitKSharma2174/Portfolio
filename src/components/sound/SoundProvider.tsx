@@ -105,6 +105,7 @@ function updateSoundState(partial: Partial<SoundSnapshot>) {
 export interface SoundContextValue extends SoundSnapshot {
   toggleSound: () => Promise<void>;
   playClick: () => void;
+  unlockAndEnableFromGate: () => void;
 }
 
 const SoundContext = createContext<SoundContextValue | null>(null);
@@ -339,12 +340,38 @@ export function SoundProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const unlockAndEnableFromGate = useCallback(() => {
+    const enabled = readStoredSoundEnabled();
+    // Synchronously invoke unlockAudio(true) on the user gesture call stack for Safari/iOS
+    const unlockPromise = unlockAudio(true);
+    let confirmed = false;
+
+    const handleRunning = (running: boolean) => {
+      if (!running || confirmed) return;
+      confirmed = true;
+      updateSoundState({
+        isSoundEnabled: enabled,
+        isUnlocked: true,
+      });
+      if (enabled && !document.hidden) {
+        playToggleOn();
+      }
+    };
+
+    if (isAudioRunning()) {
+      handleRunning(true);
+    }
+
+    void unlockPromise.then(handleRunning);
+  }, []);
+
   return (
     <SoundContext.Provider
       value={{
         ...snapshot,
         toggleSound,
         playClick,
+        unlockAndEnableFromGate,
       }}
     >
       {children}

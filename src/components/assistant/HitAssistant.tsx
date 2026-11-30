@@ -116,7 +116,8 @@ function clamp(val: number, min: number, max: number): number {
 export function HitAssistant() {
   const pathname = usePathname();
   const router = useRouter();
-  const { completeHeroIntro, revealUpToSection, isMobile } = useIntro();
+  const { completeHeroIntro, revealUpToSection, isMobile, hasEnteredSite } =
+    useIntro();
 
   const [mode, setMode] = useState<HitMode>("idle");
   const [activeSectionId, setActiveSectionId] = useState<SectionRouteId>(() =>
@@ -260,8 +261,9 @@ export function HitAssistant() {
     };
   }, []);
 
-  // Track visible dwell time (1s tick while tab is visible)
+  // Track visible dwell time (1s tick while tab is visible, paused until Waking Hit completes)
   useEffect(() => {
+    if (!hasEnteredSite) return;
     const interval = setInterval(() => {
       if (
         typeof document !== "undefined" &&
@@ -271,7 +273,7 @@ export function HitAssistant() {
       }
     }, 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [hasEnteredSite]);
 
   // Observe #section-footer on / so isAtBottom stays reactive even while sitting still
   useEffect(() => {
@@ -389,9 +391,9 @@ export function HitAssistant() {
     }
   }, []);
 
-  // Track user activity (throttled 250ms) and manage 10s idle sleep + wake toast
+  // Track user activity (throttled 250ms) and manage 10s idle sleep + wake toast (paused behind gate)
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !hasEnteredSite) return;
     lastActivityRef.current = Date.now();
 
     const sleepInterval = setInterval(() => {
@@ -422,7 +424,7 @@ export function HitAssistant() {
       window.removeEventListener("wheel", recordUserActivity);
       window.removeEventListener("touchstart", recordUserActivity);
     };
-  }, [recordUserActivity]);
+  }, [hasEnteredSite, recordUserActivity]);
 
   // Track scroll progress, active section label, scrolled metres, isAtBottom, and G-force speed
   useEffect(() => {
@@ -1103,7 +1105,9 @@ export function HitAssistant() {
           hoverOpenTimerRef.current = null;
         }
       }}
-      className="fixed top-3.5 left-1/2 -translate-x-1/2 z-50"
+      className={`fixed top-3.5 left-1/2 -translate-x-1/2 z-50 ${
+        hasEnteredSite ? "opacity-100" : "opacity-0 pointer-events-none"
+      }`}
     >
       {/* Radial heart-spark dots on email copy (above pill z-30 so all 8 rays remain visible) */}
       <AnimatePresence>

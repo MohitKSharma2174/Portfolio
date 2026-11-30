@@ -30,16 +30,21 @@ function ProjectsFallback() {
 }
 
 export function ProjectsClient() {
-  const { hydrated, reducedMotion, isMobile } = useIntro();
+  const { hydrated, reducedMotion, isMobile, hasEnteredSite } = useIntro();
 
   const [skippedAll, setSkippedAll] = useState(false);
   const [headerCompleted, setHeaderCompleted] = useState(false);
   const [entranceVisible, setEntranceVisible] = useState(false);
 
   const skipHeader = hydrated && (reducedMotion || skippedAll);
-  const headerActive = hydrated && !reducedMotion && !skippedAll;
+  const headerActive =
+    hydrated && hasEnteredSite && !reducedMotion && !skippedAll;
   const initialSequencePlaying =
-    hydrated && !reducedMotion && !skippedAll && !headerCompleted;
+    hydrated &&
+    hasEnteredSite &&
+    !reducedMotion &&
+    !skippedAll &&
+    !headerCompleted;
 
   const forceSkipAll = useCallback(() => {
     setSkippedAll(true);
@@ -47,9 +52,9 @@ export function ProjectsClient() {
     setEntranceVisible(false);
   }, []);
 
-  // Orchestrate 0.0s -> 0.25s entrance cursors and header completion (~2.0s)
+  // Orchestrate 0.0s -> 0.25s entrance cursors and header completion (~2.25s) once user has entered
   useEffect(() => {
-    if (!hydrated || reducedMotion || skippedAll) return;
+    if (!hydrated || !hasEnteredSite || reducedMotion || skippedAll) return;
 
     const factor = isMobile ? 0.82 : 1;
     const raf = requestAnimationFrame(() => setEntranceVisible(true));
@@ -67,7 +72,7 @@ export function ProjectsClient() {
       clearTimeout(entranceTimer);
       clearTimeout(headerDoneTimer);
     };
-  }, [hydrated, reducedMotion, skippedAll, isMobile]);
+  }, [hydrated, hasEnteredSite, reducedMotion, skippedAll, isMobile]);
 
   // Global click / Escape instant skip while initial Projects intro builds
   useEffect(() => {

@@ -5,6 +5,7 @@ import { SoundProvider } from "@/components/sound/SoundProvider";
 import { IntroProvider } from "@/components/motion/IntroContext";
 import { BlueprintShell } from "@/components/layout/BlueprintShell";
 import { HitAssistant } from "@/components/assistant/HitAssistant";
+import { WakingHitGate } from "@/components/assistant/WakingHitGate";
 import "./globals.css";
 
 const inter = Inter({
@@ -38,6 +39,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <IntroProvider>
             <BlueprintShell>{children}</BlueprintShell>
             <HitAssistant />
+            <WakingHitGate />
           </IntroProvider>
         </SoundProvider>
       </body>

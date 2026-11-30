@@ -19,10 +19,10 @@ const CARD_PERSONAS: Array<{
   banner: CursorPersonaName;
   title: CursorPersonaName;
 }> = [
-  { banner: "Kai", title: "Mira" },
-  { banner: "June", title: "Nora" },
-  { banner: "Tara", title: "Kai" },
-];
+    { banner: "Kai", title: "Mira" },
+    { banner: "June", title: "Nora" },
+    { banner: "Tara", title: "Kai" },
+  ];
 
 export function ProjectsShowcase({
   headerCompleted,
@@ -32,7 +32,7 @@ export function ProjectsShowcase({
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const { hydrated, reducedMotion, isMobile } = useIntro();
+  const { hydrated, reducedMotion, isMobile, hasEnteredSite } = useIntro();
 
   const openSlug = searchParams.get("open");
   const activeProject =
@@ -46,29 +46,29 @@ export function ProjectsShowcase({
 
   const skipCards = hydrated && (reducedMotion || skippedAll);
 
-  // If user arrives via /projects?open=<slug>, reveal cards cleanly behind modal
+  // If user arrives via /projects?open=<slug>, reveal cards cleanly behind modal once entered
   useEffect(() => {
-    if (!hydrated || initialModalHandledRef.current) return;
+    if (!hydrated || !hasEnteredSite || initialModalHandledRef.current) return;
     if (openSlug) {
       initialModalHandledRef.current = true;
       const raf = requestAnimationFrame(() => onForceSkipAll());
       return () => cancelAnimationFrame(raf);
     }
     initialModalHandledRef.current = true;
-  }, [hydrated, openSlug, onForceSkipAll]);
+  }, [hydrated, hasEnteredSite, openSlug, onForceSkipAll]);
 
   // Trigger Card 1 immediately after header completes
   useEffect(() => {
-    if (!hydrated || skipCards || !headerCompleted) return;
+    if (!hydrated || !hasEnteredSite || skipCards || !headerCompleted) return;
     const raf = requestAnimationFrame(() => {
       setHighestEligible((prev) => Math.max(prev, 1));
     });
     return () => cancelAnimationFrame(raf);
-  }, [hydrated, skipCards, headerCompleted]);
+  }, [hydrated, hasEnteredSite, skipCards, headerCompleted]);
 
   // Observe Cards 2 & 3 sequentially on scroll + catch any skipped cards cleanly
   useEffect(() => {
-    if (!hydrated || skipCards || !headerCompleted) return;
+    if (!hydrated || !hasEnteredSite || skipCards || !headerCompleted) return;
 
     const evaluateCardsOnScroll = () => {
       const thresholdY = window.innerHeight * 0.88;
@@ -115,11 +115,11 @@ export function ProjectsShowcase({
       window.removeEventListener("scroll", evaluateCardsOnScroll);
       for (const obs of observers) obs.disconnect();
     };
-  }, [hydrated, skipCards, headerCompleted]);
+  }, [hydrated, hasEnteredSite, skipCards, headerCompleted]);
 
   // Sequential queue pump: Card 1 immediate after header; Cards 2 & 3 stagger briskly so nothing stays hidden
   useEffect(() => {
-    if (!hydrated || skipCards || !headerCompleted) return;
+    if (!hydrated || !hasEnteredSite || skipCards || !headerCompleted) return;
     if (releasedUpTo >= highestEligible) return;
 
     const nextCard = releasedUpTo + 1;
@@ -133,7 +133,7 @@ export function ProjectsShowcase({
     }, delay);
 
     return () => clearTimeout(timer);
-  }, [hydrated, skipCards, headerCompleted, releasedUpTo, highestEligible]);
+  }, [hydrated, hasEnteredSite, skipCards, headerCompleted, releasedUpTo, highestEligible]);
 
   const handleOpenCaseStudy = useCallback(
     (project: ProjectItem) => {

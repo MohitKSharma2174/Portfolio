@@ -99,6 +99,7 @@ export interface IntroContextValue {
   hydrated: boolean;
   reducedMotion: boolean;
   isMobile: boolean;
+  hasEnteredSite: boolean;
   hasHeroCompleted: boolean;
   hasSkipped: boolean;
   hasUserScrolled: boolean;
@@ -106,6 +107,7 @@ export interface IntroContextValue {
   replayKey: number;
   builtSections: Record<string, boolean>;
   heroPlaying: boolean;
+  enterSite: () => void;
   completeHeroIntro: () => void;
   skipAllIntro: () => void;
   markSectionBuilt: (sectionId: string) => void;
@@ -122,6 +124,7 @@ export function IntroProvider({ children }: { children: ReactNode }) {
     getServerEnvSnapshot
   );
 
+  const [hasEnteredSite, setHasEnteredSite] = useState(false);
   const [hasHeroCompleted, setHasHeroCompleted] = useState(false);
   const [hasSkipped, setHasSkipped] = useState(false);
   const [hasUserScrolled, setHasUserScrolled] = useState(false);
@@ -136,10 +139,30 @@ export function IntroProvider({ children }: { children: ReactNode }) {
 
   const heroPlaying =
     env.hydrated &&
+    hasEnteredSite &&
     !env.reducedMotion &&
     !hasHeroCompleted &&
     !hasSkipped &&
     pathname === "/";
+
+  const enterSite = useCallback(() => {
+    setHasEnteredSite(true);
+  }, []);
+
+  // Lock page scrolling cleanly while Waking Hit pre-entry gate is active
+  useEffect(() => {
+    if (typeof document === "undefined" || hasEnteredSite) return;
+
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+    };
+  }, [hasEnteredSite]);
 
   // Track real user scroll (> 18px) to strictly gate Sections 01-06
   useEffect(() => {
@@ -245,6 +268,7 @@ export function IntroProvider({ children }: { children: ReactNode }) {
           hydrated: env.hydrated,
           reducedMotion: env.reducedMotion,
           isMobile: env.isMobile,
+          hasEnteredSite,
           hasHeroCompleted: env.reducedMotion || hasHeroCompleted,
           hasSkipped: env.reducedMotion || hasSkipped,
           hasUserScrolled: env.reducedMotion || hasUserScrolled,
@@ -252,6 +276,7 @@ export function IntroProvider({ children }: { children: ReactNode }) {
           replayKey,
           builtSections,
           heroPlaying,
+          enterSite,
           completeHeroIntro,
           skipAllIntro,
           markSectionBuilt,

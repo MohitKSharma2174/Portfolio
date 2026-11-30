@@ -18,15 +18,20 @@ export type HitMood =
 
 interface HitEyesProps {
   mood?: HitMood;
+  size?: "sm" | "lg";
   dragLag?: { x: number; y: number };
+  gazeOffset?: { x: number; y: number } | null;
   onBlink?: () => void;
 }
 
 export function HitEyes({
   mood = "idle",
+  size = "sm",
   dragLag = { x: 0, y: 0 },
+  gazeOffset = null,
   onBlink,
 }: HitEyesProps) {
+  const isLg = size === "lg";
   const clusterRef = useRef<HTMLDivElement>(null);
   const leftPupilRef = useRef<HTMLSpanElement>(null);
   const rightPupilRef = useRef<HTMLSpanElement>(null);
@@ -76,10 +81,15 @@ export function HitEyes({
     };
   }, [mood]);
 
-  // Smooth cursor-tracking pupils (disabled during gforce/startled so specialized offsets take over cleanly)
+  // Smooth cursor-tracking pupils (paused during automated gaze, gforce, or startled)
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (mood === "startled" || mood === "gforce-up" || mood === "gforce-down") {
+    if (
+      gazeOffset ||
+      mood === "startled" ||
+      mood === "gforce-up" ||
+      mood === "gforce-down"
+    ) {
       return;
     }
 
@@ -99,8 +109,10 @@ export function HitEyes({
       const dy = latestY - centerY;
       const dist = Math.hypot(dx, dy) || 1;
       const maxPull = Math.min(1, dist / 220);
-      const offsetX = (dx / dist) * 2.4 * maxPull;
-      const offsetY = (dy / dist) * 2.2 * maxPull;
+      const scaleX = isLg ? 4.4 : 2.4;
+      const scaleY = isLg ? 4.0 : 2.2;
+      const offsetX = (dx / dist) * scaleX * maxPull;
+      const offsetY = (dy / dist) * scaleY * maxPull;
 
       const transform = `translate3d(${offsetX.toFixed(2)}px, ${offsetY.toFixed(2)}px, 0)`;
       if (leftPupilRef.current) leftPupilRef.current.style.transform = transform;
@@ -122,12 +134,14 @@ export function HitEyes({
       window.removeEventListener("pointermove", handlePointerMove);
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [mood]);
+  }, [mood, gazeOffset, isLg]);
 
-  // Apply drag-velocity lag or g-force directional displacement when active
+  // Apply automated gaze override, drag-velocity lag, or g-force directional displacement
   useEffect(() => {
     let transform = "";
-    if (mood === "startled") {
+    if (gazeOffset) {
+      transform = `translate3d(${gazeOffset.x.toFixed(2)}px, ${gazeOffset.y.toFixed(2)}px, 0)`;
+    } else if (mood === "startled") {
       transform = `translate3d(${dragLag.x.toFixed(2)}px, ${dragLag.y.toFixed(2)}px, 0)`;
     } else if (mood === "gforce-down") {
       transform = "translate3d(0px, -2.8px, 0) scaleY(1.22)";
@@ -140,20 +154,22 @@ export function HitEyes({
       if (rightPupilRef.current)
         rightPupilRef.current.style.transform = transform;
     }
-  }, [mood, dragLag.x, dragLag.y]);
+  }, [mood, dragLag.x, dragLag.y, gazeOffset]);
 
   if (mood === "happy") {
     return (
       <div
         ref={clusterRef}
         aria-hidden="true"
-        className="inline-flex items-center gap-1 w-[26px] h-[14px] justify-center shrink-0"
+        className={`inline-flex items-center justify-center shrink-0 ${
+          isLg ? "gap-2 w-[56px] h-[28px]" : "gap-1 w-[26px] h-[14px]"
+        }`}
       >
         {[0, 1].map((idx) => (
           <svg
             key={idx}
-            width="10"
-            height="8"
+            width={isLg ? 18 : 10}
+            height={isLg ? 14 : 8}
             viewBox="0 0 10 8"
             fill="none"
             className="text-amber-400"
@@ -322,40 +338,35 @@ export function HitEyes({
             ? "scale-110"
             : "scale-100";
 
+  const socketClass = `relative inline-flex items-center justify-center rounded-full bg-[#EFEFE8] transition-transform duration-100 overflow-hidden ${
+    isLg ? "w-[20px] h-[24px]" : "w-[11px] h-[13px]"
+  } ${
+    isGforce
+      ? "ring-1 ring-amber-400/75 shadow-[0_0_8px_rgba(245,158,11,0.45)]"
+      : "ring-1 ring-white/25"
+  } ${eyeHeightClass}`;
+
+  const pupilClass = `rounded-full bg-[#09090B] transition-transform duration-75 ${
+    isLg
+      ? "w-[9px] h-[9px]"
+      : mood === "startled"
+        ? "w-[4px] h-[4px]"
+        : "w-[5px] h-[5px]"
+  }`;
+
   return (
     <div
       ref={clusterRef}
       aria-hidden="true"
-      className="inline-flex items-center gap-[4px] w-[26px] h-[14px] justify-center shrink-0"
+      className={`inline-flex items-center justify-center shrink-0 ${
+        isLg ? "gap-[9px] w-[56px] h-[28px]" : "gap-[4px] w-[26px] h-[14px]"
+      }`}
     >
-      <span
-        className={`relative inline-flex items-center justify-center w-[11px] h-[13px] rounded-full bg-[#EFEFE8] transition-transform duration-100 overflow-hidden ${
-          isGforce
-            ? "ring-1 ring-amber-400/75 shadow-[0_0_8px_rgba(245,158,11,0.45)]"
-            : "ring-1 ring-white/25"
-        } ${eyeHeightClass}`}
-      >
-        <span
-          ref={leftPupilRef}
-          className={`rounded-full bg-[#09090B] transition-transform duration-75 ${
-            mood === "startled" ? "w-[4px] h-[4px]" : "w-[5px] h-[5px]"
-          }`}
-        />
+      <span className={socketClass}>
+        <span ref={leftPupilRef} className={pupilClass} />
       </span>
-
-      <span
-        className={`relative inline-flex items-center justify-center w-[11px] h-[13px] rounded-full bg-[#EFEFE8] transition-transform duration-100 overflow-hidden ${
-          isGforce
-            ? "ring-1 ring-amber-400/75 shadow-[0_0_8px_rgba(245,158,11,0.45)]"
-            : "ring-1 ring-white/25"
-        } ${eyeHeightClass}`}
-      >
-        <span
-          ref={rightPupilRef}
-          className={`rounded-full bg-[#09090B] transition-transform duration-75 ${
-            mood === "startled" ? "w-[4px] h-[4px]" : "w-[5px] h-[5px]"
-          }`}
-        />
+      <span className={socketClass}>
+        <span ref={rightPupilRef} className={pupilClass} />
       </span>
     </div>
   );
