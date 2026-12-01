@@ -407,6 +407,7 @@ export function HitAssistant() {
       }
       if (!isSleepingRef.current && Date.now() - lastActivityRef.current >= 10_000) {
         setIsSleeping(true);
+        emitMotionEvent("hit-sleep");
       }
     }, 500);
 

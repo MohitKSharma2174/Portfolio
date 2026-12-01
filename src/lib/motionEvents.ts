@@ -8,8 +8,18 @@ export type MotionEventType =
   | "hit-boing"
   | "hit-poke"
   | "hit-wake"
+  | "hit-sleep"
   | "email-copied"
-  | "start-tour";
+  | "start-tour"
+  | "name-morph"
+  | "name-return"
+  | "warrior-hover-berserker"
+  | "warrior-hover-gunslinger"
+  | "warrior-attack-berserker"
+  | "warrior-attack-revolver"
+  | "warrior-attack-shotgun"
+  | "warrior-swap"
+  | "warrior-changed";
 
 export interface MotionEventPayload {
   persona?: string;

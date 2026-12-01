@@ -24,6 +24,7 @@ interface CursorTypewriterProps {
   isMobile?: boolean;
   as?: "h1" | "h2" | "p" | "div" | "span";
   className?: string;
+  onComplete?: () => void;
 }
 
 export function CursorTypewriter({
@@ -40,6 +41,7 @@ export function CursorTypewriter({
   isMobile = false,
   as = "span",
   className = "",
+  onComplete,
 }: CursorTypewriterProps) {
   const [phase, setPhase] = useState<TypePhase>(
     skipImmediately ? "done" : "waiting"
@@ -48,6 +50,11 @@ export function CursorTypewriter({
     skipImmediately ? text.length : 0
   );
   const startedRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
 
   const personaConfig = CURSOR_PERSONAS[persona];
 
@@ -117,6 +124,7 @@ export function CursorTypewriter({
             glideTimer = setTimeout(() => {
               if (!cancelled) {
                 setPhase("done");
+                onCompleteRef.current?.();
               }
             }, 300);
           }, 120);

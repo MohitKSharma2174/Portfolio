@@ -39,7 +39,7 @@ function ensureAudioGraph(): AudioContext | null {
   }
 
   if (!sharedNoiseBuffer && audioCtx) {
-    const length = Math.max(1, Math.floor(audioCtx.sampleRate * 0.06));
+    const length = Math.max(1, Math.floor(audioCtx.sampleRate * 0.35));
     const buffer = audioCtx.createBuffer(1, length, audioCtx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i++) {
@@ -430,4 +430,399 @@ export function playEmailCopied(): void {
     osc.start(start);
     osc.stop(start + 0.115);
   });
+}
+
+/**
+ * Berserker hover motif: dark low cello/steel fifth riff (D2 -> F2 -> A2) + metallic ring (~0.6s).
+ */
+export function playWarriorHoverBerserker(): void {
+  const ctx = acquireVoice("warrior-hover-berserker", 900);
+  if (!ctx || !masterGain) return;
+
+  const now = ctx.currentTime;
+  const notes = [
+    { freq: 73.42, offset: 0, dur: 0.22 },
+    { freq: 87.31, offset: 0.14, dur: 0.22 },
+    { freq: 110.0, offset: 0.28, dur: 0.32 },
+  ];
+
+  for (const note of notes) {
+    const start = now + note.offset;
+    const osc = ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(note.freq, start);
+
+    const lowpass = ctx.createBiquadFilter();
+    lowpass.type = "lowpass";
+    lowpass.frequency.setValueAtTime(520, start);
+    lowpass.frequency.exponentialRampToValueAtTime(190, start + note.dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(0.13, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + note.dur);
+
+    osc.connect(lowpass);
+    lowpass.connect(gain);
+    gain.connect(masterGain);
+    osc.start(start);
+    osc.stop(start + note.dur + 0.01);
+  }
+
+  // Subtle steel blade ring on final fifth
+  const ringAt = now + 0.29;
+  const ring = ctx.createOscillator();
+  ring.type = "sine";
+  ring.frequency.setValueAtTime(1760, ringAt);
+
+  const ringGain = ctx.createGain();
+  ringGain.gain.setValueAtTime(0.001, ringAt);
+  ringGain.gain.linearRampToValueAtTime(0.055, ringAt + 0.01);
+  ringGain.gain.exponentialRampToValueAtTime(0.001, ringAt + 0.28);
+
+  ring.connect(ringGain);
+  ringGain.connect(masterGain);
+  ring.start(ringAt);
+  ring.stop(ringAt + 0.29);
+}
+
+/**
+ * Gunslinger hover motif: Western low twang & bass motif (E2 -> G2 -> B2 -> E3) with slight pitch bend (~0.6s).
+ */
+export function playWarriorHoverGunslinger(): void {
+  const ctx = acquireVoice("warrior-hover-gunslinger", 900);
+  if (!ctx || !masterGain) return;
+
+  const now = ctx.currentTime;
+  const notes = [
+    { freq: 82.41, offset: 0, bend: 1.03 },
+    { freq: 98.0, offset: 0.13, bend: 1.04 },
+    { freq: 123.47, offset: 0.26, bend: 1.03 },
+    { freq: 164.81, offset: 0.39, bend: 1.05 },
+  ];
+
+  for (const note of notes) {
+    const start = now + note.offset;
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(note.freq * note.bend, start);
+    osc.frequency.exponentialRampToValueAtTime(note.freq, start + 0.045);
+
+    const overtone = ctx.createOscillator();
+    overtone.type = "sine";
+    overtone.frequency.setValueAtTime(note.freq * 2, start);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(0.13, start + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+
+    const overGain = ctx.createGain();
+    overGain.gain.setValueAtTime(0.001, start);
+    overGain.gain.linearRampToValueAtTime(0.045, start + 0.006);
+    overGain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+
+    osc.connect(gain);
+    overtone.connect(overGain);
+    gain.connect(masterGain);
+    overGain.connect(masterGain);
+
+    osc.start(start);
+    overtone.start(start);
+    osc.stop(start + 0.23);
+    overtone.stop(start + 0.15);
+  }
+}
+
+/**
+ * Berserker Colossal Cleave: steel noise sweep (1900Hz -> 4200Hz) + deep impact thud (110Hz -> 48Hz).
+ */
+export function playWarriorAttackBerserker(): void {
+  const ctx = acquireVoice("warrior-attack-berserker", 280);
+  if (!ctx || !masterGain || !sharedNoiseBuffer) return;
+
+  const now = ctx.currentTime;
+
+  // Heavy steel cleave noise sweep
+  const noise = ctx.createBufferSource();
+  noise.buffer = sharedNoiseBuffer;
+
+  const bandpass = ctx.createBiquadFilter();
+  bandpass.type = "bandpass";
+  bandpass.frequency.setValueAtTime(1900, now);
+  bandpass.frequency.exponentialRampToValueAtTime(4200, now + 0.14);
+  bandpass.Q.setValueAtTime(2.6, now);
+
+  const noiseGain = ctx.createGain();
+  noiseGain.gain.setValueAtTime(0.001, now);
+  noiseGain.gain.linearRampToValueAtTime(0.18, now + 0.015);
+  noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.165);
+
+  noise.connect(bandpass);
+  bandpass.connect(noiseGain);
+  noiseGain.connect(masterGain);
+  noise.start(now);
+  noise.stop(now + 0.17);
+
+  // Heavy clang & ground impact thud (110Hz -> 48Hz)
+  const thudAt = now + 0.055;
+  const thud = ctx.createOscillator();
+  thud.type = "sine";
+  thud.frequency.setValueAtTime(110, thudAt);
+  thud.frequency.exponentialRampToValueAtTime(48, thudAt + 0.14);
+
+  const thudGain = ctx.createGain();
+  thudGain.gain.setValueAtTime(0.001, thudAt);
+  thudGain.gain.linearRampToValueAtTime(0.22, thudAt + 0.008);
+  thudGain.gain.exponentialRampToValueAtTime(0.001, thudAt + 0.16);
+
+  thud.connect(thudGain);
+  thudGain.connect(masterGain);
+  thud.start(thudAt);
+  thud.stop(thudAt + 0.165);
+
+  // Metallic clang overtone
+  const clang = ctx.createOscillator();
+  clang.type = "triangle";
+  clang.frequency.setValueAtTime(2400, thudAt);
+  clang.frequency.exponentialRampToValueAtTime(1450, thudAt + 0.12);
+
+  const clangGain = ctx.createGain();
+  clangGain.gain.setValueAtTime(0.001, thudAt);
+  clangGain.gain.linearRampToValueAtTime(0.11, thudAt + 0.006);
+  clangGain.gain.exponentialRampToValueAtTime(0.001, thudAt + 0.15);
+
+  clang.connect(clangGain);
+  clangGain.connect(masterGain);
+  clang.start(thudAt);
+  clang.stop(thudAt + 0.155);
+}
+
+/**
+ * Gunslinger Revolver Fan: 3 rapid crisp revolver cracks (1350Hz -> 240Hz, 110ms apart) + high brass shell clink.
+ */
+export function playWarriorAttackRevolver(): void {
+  const ctx = acquireVoice("warrior-attack-revolver", 260);
+  if (!ctx || !masterGain || !sharedNoiseBuffer) return;
+
+  const now = ctx.currentTime;
+  const shots = [0, 0.11, 0.22];
+
+  shots.forEach((offset, idx) => {
+    if (!masterGain || !sharedNoiseBuffer) return;
+    const start = now + offset;
+
+    // Sharp revolver transient
+    const osc = ctx.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(1350, start);
+    osc.frequency.exponentialRampToValueAtTime(240, start + 0.052);
+
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.001, start);
+    oscGain.gain.linearRampToValueAtTime(0.18, start + 0.004);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, start + 0.06);
+
+    osc.connect(oscGain);
+    oscGain.connect(masterGain);
+    osc.start(start);
+    osc.stop(start + 0.065);
+
+    // Crisp gunpowder snap
+    const snap = ctx.createBufferSource();
+    snap.buffer = sharedNoiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.setValueAtTime(1500, start);
+
+    const snapGain = ctx.createGain();
+    snapGain.gain.setValueAtTime(0.12, start);
+    snapGain.gain.exponentialRampToValueAtTime(0.001, start + 0.032);
+
+    snap.connect(hp);
+    hp.connect(snapGain);
+    snapGain.connect(masterGain);
+    snap.start(start);
+    snap.stop(start + 0.035);
+
+    // High brass shell casing clink bouncing off border
+    const clinkAt = start + 0.16;
+    const clink = ctx.createOscillator();
+    clink.type = "sine";
+    clink.frequency.setValueAtTime(3800 + idx * 220, clinkAt);
+
+    const clinkGain = ctx.createGain();
+    clinkGain.gain.setValueAtTime(0.001, clinkAt);
+    clinkGain.gain.linearRampToValueAtTime(0.075, clinkAt + 0.003);
+    clinkGain.gain.exponentialRampToValueAtTime(0.001, clinkAt + 0.038);
+
+    clink.connect(clinkGain);
+    clinkGain.connect(masterGain);
+    clink.start(clinkAt);
+    clink.stop(clinkAt + 0.042);
+  });
+}
+
+/**
+ * Gunslinger Double-Barrel Shotgun Blast: low-passed noise boom + 95Hz -> 36Hz sub-punch + pump-click at 240ms.
+ */
+export function playWarriorAttackShotgun(): void {
+  const ctx = acquireVoice("warrior-attack-shotgun", 320);
+  if (!ctx || !masterGain || !sharedNoiseBuffer) return;
+
+  const now = ctx.currentTime;
+
+  // Low-passed white noise blast
+  const noise = ctx.createBufferSource();
+  noise.buffer = sharedNoiseBuffer;
+
+  const lowpass = ctx.createBiquadFilter();
+  lowpass.type = "lowpass";
+  lowpass.frequency.setValueAtTime(2200, now);
+  lowpass.frequency.exponentialRampToValueAtTime(280, now + 0.22);
+
+  const blastGain = ctx.createGain();
+  blastGain.gain.setValueAtTime(0.001, now);
+  blastGain.gain.linearRampToValueAtTime(0.24, now + 0.008);
+  blastGain.gain.exponentialRampToValueAtTime(0.001, now + 0.23);
+
+  noise.connect(lowpass);
+  lowpass.connect(blastGain);
+  blastGain.connect(masterGain);
+  noise.start(now);
+  noise.stop(now + 0.24);
+
+  // Heavy 95Hz -> 36Hz sub-punch
+  const sub = ctx.createOscillator();
+  sub.type = "sine";
+  sub.frequency.setValueAtTime(95, now);
+  sub.frequency.exponentialRampToValueAtTime(36, now + 0.16);
+
+  const subGain = ctx.createGain();
+  subGain.gain.setValueAtTime(0.001, now);
+  subGain.gain.linearRampToValueAtTime(0.24, now + 0.006);
+  subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+  sub.connect(subGain);
+  subGain.connect(masterGain);
+  sub.start(now);
+  sub.stop(now + 0.185);
+
+  // Mechanical shotgun breach/pump click 240ms later
+  const clickAt = now + 0.24;
+  const clickA = ctx.createOscillator();
+  clickA.type = "triangle";
+  clickA.frequency.setValueAtTime(1850, clickAt);
+  clickA.frequency.exponentialRampToValueAtTime(1100, clickAt + 0.025);
+
+  const clickAGain = ctx.createGain();
+  clickAGain.gain.setValueAtTime(0.11, clickAt);
+  clickAGain.gain.exponentialRampToValueAtTime(0.001, clickAt + 0.028);
+
+  clickA.connect(clickAGain);
+  clickAGain.connect(masterGain);
+  clickA.start(clickAt);
+  clickA.stop(clickAt + 0.032);
+}
+
+/**
+ * Tag-out swap sound: snappy arcade tag-out whoosh + heavy landing impact.
+ */
+export function playWarriorSwap(): void {
+  const ctx = acquireVoice("warrior-swap", 400);
+  if (!ctx || !masterGain || !sharedNoiseBuffer) return;
+
+  const now = ctx.currentTime;
+
+  const noise = ctx.createBufferSource();
+  noise.buffer = sharedNoiseBuffer;
+
+  const bandpass = ctx.createBiquadFilter();
+  bandpass.type = "bandpass";
+  bandpass.frequency.setValueAtTime(1800, now);
+  bandpass.frequency.exponentialRampToValueAtTime(360, now + 0.17);
+  bandpass.Q.setValueAtTime(1.8, now);
+
+  const noiseGain = ctx.createGain();
+  noiseGain.gain.setValueAtTime(0.001, now);
+  noiseGain.gain.linearRampToValueAtTime(0.16, now + 0.018);
+  noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+  noise.connect(bandpass);
+  bandpass.connect(noiseGain);
+  noiseGain.connect(masterGain);
+  noise.start(now);
+  noise.stop(now + 0.185);
+
+  const thudAt = now + 0.19;
+  const thud = ctx.createOscillator();
+  thud.type = "triangle";
+  thud.frequency.setValueAtTime(125, thudAt);
+  thud.frequency.exponentialRampToValueAtTime(52, thudAt + 0.13);
+
+  const thudGain = ctx.createGain();
+  thudGain.gain.setValueAtTime(0.001, thudAt);
+  thudGain.gain.linearRampToValueAtTime(0.19, thudAt + 0.008);
+  thudGain.gain.exponentialRampToValueAtTime(0.001, thudAt + 0.15);
+
+  thud.connect(thudGain);
+  thudGain.connect(masterGain);
+  thud.start(thudAt);
+  thud.stop(thudAt + 0.16);
+}
+
+/**
+ * Crisp two-note upward holographic shimmer (587Hz D5 -> 880Hz A5, 130ms) on name hover morph.
+ */
+export function playNameMorph(): void {
+  const ctx = acquireVoice("name-morph", 140);
+  if (!ctx || !masterGain) return;
+
+  const now = ctx.currentTime;
+  const notes = [
+    { freq: 587.33, type: "triangle" as OscillatorType, start: 0, end: 0.075, gain: 0.2 },
+    { freq: 880.0, type: "sine" as OscillatorType, start: 0.045, end: 0.13, gain: 0.19 },
+  ];
+
+  for (const note of notes) {
+    const startAt = now + note.start;
+    const endAt = now + note.end;
+    const osc = ctx.createOscillator();
+    osc.type = note.type;
+    osc.frequency.setValueAtTime(note.freq, startAt);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, startAt);
+    gain.gain.linearRampToValueAtTime(note.gain, startAt + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.001, endAt);
+
+    osc.connect(gain);
+    gain.connect(masterGain);
+    osc.start(startAt);
+    osc.stop(endAt + 0.005);
+  }
+}
+
+/**
+ * Soft downward settle chime (740Hz -> 523Hz C5, 100ms) when cursor leaves name.
+ */
+export function playNameReturn(): void {
+  const ctx = acquireVoice("name-return", 140);
+  if (!ctx || !masterGain) return;
+
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(740, now);
+  osc.frequency.exponentialRampToValueAtTime(523.25, now + 0.095);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.16, now + 0.006);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+
+  osc.connect(gain);
+  gain.connect(masterGain);
+  osc.start(now);
+  osc.stop(now + 0.105);
 }

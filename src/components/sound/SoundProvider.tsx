@@ -20,10 +20,18 @@ import {
   playHitRattle,
   playHitWake,
   playHoverTick,
+  playNameMorph,
+  playNameReturn,
   playNavSwitch,
   playScrollTick,
   playToggleOn,
   playTypeTick,
+  playWarriorAttackBerserker,
+  playWarriorAttackRevolver,
+  playWarriorAttackShotgun,
+  playWarriorHoverBerserker,
+  playWarriorHoverGunslinger,
+  playWarriorSwap,
   unlockAudio,
 } from "@/lib/soundEngine";
 
@@ -237,6 +245,30 @@ export function SoundProvider({ children }: { children: ReactNode }) {
           break;
         case "email-copied":
           playEmailCopied();
+          break;
+        case "name-morph":
+          playNameMorph();
+          break;
+        case "name-return":
+          playNameReturn();
+          break;
+        case "warrior-hover-berserker":
+          playWarriorHoverBerserker();
+          break;
+        case "warrior-hover-gunslinger":
+          playWarriorHoverGunslinger();
+          break;
+        case "warrior-attack-berserker":
+          playWarriorAttackBerserker();
+          break;
+        case "warrior-attack-revolver":
+          playWarriorAttackRevolver();
+          break;
+        case "warrior-attack-shotgun":
+          playWarriorAttackShotgun();
+          break;
+        case "warrior-swap":
+          playWarriorSwap();
           break;
         case "box-drag-start":
           break;
