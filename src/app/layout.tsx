@@ -22,10 +22,23 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: `${PORTFOLIO.profile.name} — Software Engineer`,
+    default: "Mohit Kumar Sharma — Full-Stack & AI Software Engineer",
     template: `%s · ${PORTFOLIO.profile.name}`,
   },
-  description: PORTFOLIO.profile.tagline,
+  description:
+    "B.Tech CSE '27 developer building full-stack web apps and AI tools including AARC, Anvaya, and WorkFlow.",
+  openGraph: {
+    title: "Mohit Kumar Sharma — Full-Stack & AI Software Engineer",
+    description:
+      "B.Tech CSE '27 developer building full-stack web apps and AI tools including AARC, Anvaya, and WorkFlow.",
+    type: "website",
+  },
+  twitter: {
+    card: "summary",
+    title: "Mohit Kumar Sharma — Full-Stack & AI Software Engineer",
+    description:
+      "B.Tech CSE '27 developer building full-stack web apps and AI tools including AARC, Anvaya, and WorkFlow.",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

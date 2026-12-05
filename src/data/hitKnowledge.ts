@@ -100,7 +100,7 @@ export const TOUR_STEPS: TourStep[] = [
     sectionNumber: 2,
     label: "GitHub",
     narration:
-      "Live public repos, 150+ DSA problems solved across LeetCode/CodeChef/TUF, and 6 core languages.",
+      "Live public repos, 150+ DSA problems solved across LeetCode/CodeChef/TUF, and 8 core languages.",
     askPrompt: "What's his tech stack & DSA?",
   },
   {
@@ -109,7 +109,7 @@ export const TOUR_STEPS: TourStep[] = [
     sectionNumber: 3,
     label: "Skills",
     narration:
-      "C++, Python, Next.js, FastAPI, and PostgreSQL—hover any pill to inspect where it shipped.",
+      "C++, Python, Next.js, FastAPI, .NET 10, GraphQL, and PostgreSQL—hover any pill to inspect where it shipped.",
     askPrompt: "What's his tech stack & DSA?",
   },
   {
@@ -118,7 +118,7 @@ export const TOUR_STEPS: TourStep[] = [
     sectionNumber: 4,
     label: "Work",
     narration:
-      "Three live builds: AARC for AI reading, WorkFlow HRMS for HR automation, and Anvaya for 30+ language translation.",
+      "Three live builds: AARC for AI reading, WorkFlow HRMS with .NET 10 & GraphQL, and Anvaya for 30-language translation.",
     askPrompt: "Tell me about AARC",
   },
   {
@@ -127,7 +127,7 @@ export const TOUR_STEPS: TourStep[] = [
     sectionNumber: 5,
     label: "Education",
     narration:
-      "Pursuing B.Tech CSE at JECRC University (7.0 CGPA, Expected 2027) alongside 3 NPTEL certifications.",
+      "Pursuing B.Tech CSE at JECRC University, Jaipur, Rajasthan (7.0 CGPA, Expected 2027) alongside 3 NPTEL certifications.",
     askPrompt: "Education & NPTEL certs?",
   },
   {
@@ -160,7 +160,7 @@ export const HIT_QA_ENTRIES: HitQAEntry[] = [
     id: "who",
     question: "Who is Mohit?",
     keywords: ["who", "mohit", "about", "bio", "background", "intro", "student", "sde", "jaipur"],
-    answer: `Mohit Kumar Sharma is a final-year B.Tech Computer Science student at JECRC University, Jaipur (Expected 2027), with a strong foundation in C++ and Data Structures & Algorithms. He focuses on backend architectures and full-stack apps using Next.js, FastAPI, PostgreSQL, and Groq LLM.`,
+    answer: `Mohit Kumar Sharma is a final-year B.Tech Computer Science student at JECRC University, Jaipur, Rajasthan (Expected 2027), with a strong foundation in C++ and Data Structures & Algorithms. He focuses on backend architectures and full-stack apps using Next.js, FastAPI, .NET 10, GraphQL, PostgreSQL, and practical LLM pipelines.`,
     actions: [
       {
         type: "external",
@@ -172,39 +172,54 @@ export const HIT_QA_ENTRIES: HitQAEntry[] = [
   {
     id: "aarc",
     question: "Tell me about AARC",
-    keywords: ["aarc", "reading", "companion", "youtube", "transcript", "eli5", "vocab", "vault", "audio", "groq", "fastapi"],
-    answer: `AARC (Anything Anywhere Reading Companion, Nov 2026) ingests web articles and YouTube transcripts into a distraction-free reader with AI summaries, inline ELI5 definitions, a vocabulary vault, and audio playback—backed by multi-tenant JWT auth, PostgreSQL isolation, full-text search, FastAPI, Next.js, and Groq LLM.`,
+    keywords: ["aarc", "reading", "companion", "youtube", "transcript", "eli5", "vocab", "vault", "audio", "groq", "fastapi", "sqlalchemy", "alembic", "pwa"],
+    answer: `AARC (Anything Anywhere Reading Companion, Nov 2026) uses a dual-engine parser for web articles and YouTube transcripts, JWT auth with user-scoped PostgreSQL isolation via SQLAlchemy and Alembic, a resilient Groq LLM pipeline for summaries and ELI5 tooltips, plus a network-first PWA Service Worker, Ctrl+K search, and audio playback.`,
     actions: [
       {
         type: "link",
         label: "Inspect AARC →",
         href: "/projects?open=aarc",
       },
+      {
+        type: "external",
+        label: "Live App →",
+        href: "https://ai-reading-assistant-rust.vercel.app/",
+      },
     ],
   },
   {
     id: "workflow",
     question: "What did he build in WorkFlow?",
-    keywords: ["workflow", "hrms", "hr", "copilot", "rbac", "role", "attendance", "leave", "enterprise"],
-    answer: `WorkFlow (Global HRMS, Jun 2026) is a mobile-friendly HR platform automating 40+ daily tasks like attendance tracking and leave approvals. It features role-based dashboards for 4 user roles (Employee, Manager, HR, Admin) and an AI HR Copilot saving HR teams an estimated 5+ hours per week.`,
+    keywords: ["workflow", "hrms", "hr", "role", "attendance", "payroll", "okr", "dotnet", ".net", "graphql", "zustand", "tanstack", "cqrs"],
+    answer: `WorkFlow (Global HRMS, Jun 2026) is a 16-module mobile-first HRMS unifying onboarding, shift attendance, India statutory payroll, and OKRs—with 4-role Zustand persona switching, TanStack data grids, jsPDF exports, and a modular .NET 10 backend using HotChocolate GraphQL, MediatR CQRS, FluentValidation, and PostgreSQL.`,
     actions: [
       {
         type: "link",
         label: "Inspect WorkFlow →",
         href: "/projects?open=workflow",
       },
+      {
+        type: "external",
+        label: "Live App →",
+        href: "https://workflow-hrms-net.vercel.app/",
+      },
     ],
   },
   {
     id: "anvaya",
     question: "How does Anvaya work?",
-    keywords: ["anvaya", "translate", "translation", "grammar", "language", "latency", "founder"],
-    answer: `Anvaya (Feb 2026), where Mohit served as Founder & Lead Developer, provides real-time grammar correction and translation across 30+ languages. Its core frontend and backend flows have processed 100+ translation requests while cutting processing delay by 30%.`,
+    keywords: ["anvaya", "translate", "translation", "grammar", "language", "openrouter", "openai", "founder", "xss"],
+    answer: `Anvaya (Feb 2026), where Mohit served as Founder & Lead Developer, is a zero-bundler AI writing workspace with 9 style presets and 30-language translation backed by a Vercel Serverless OpenAI SDK proxy (POST /api/chat) for OpenRouter, hardened with textContent XSS protection, in-flight guards, and Ctrl+Enter hotkeys.`,
     actions: [
       {
         type: "link",
         label: "Inspect Anvaya →",
         href: "/projects?open=anvaya",
+      },
+      {
+        type: "external",
+        label: "Live App →",
+        href: "https://anvaya-ai.vercel.app/",
       },
     ],
   },
@@ -221,6 +236,8 @@ export const HIT_QA_ENTRIES: HitQAEntry[] = [
       "codechef",
       "takeuforward",
       "c++",
+      "c#",
+      "sql",
       "python",
       "java",
       "typescript",
@@ -230,12 +247,19 @@ export const HIT_QA_ENTRIES: HitQAEntry[] = [
       "postgres",
       "postgresql",
       "tailwind",
+      "zustand",
+      "tanstack",
+      ".net",
+      "graphql",
+      "docker",
+      "vercel",
+      "render",
       "oop",
       "dbms",
       "os",
       "git",
     ],
-    answer: `Languages: C++, C, Python, Java, TypeScript, JavaScript. Full-Stack & AI: Next.js, React, FastAPI, PostgreSQL, Tailwind CSS, HTML, CSS, Groq LLM. Core CS & DSA: 150+ DSA problems solved across LeetCode, CodeChef, and TakeUForward, plus OOP, OS, DBMS, and Computer Networks.`,
+    answer: `Languages: C++, C, Python, Java, TypeScript, JavaScript, SQL, C#. Frontend: Next.js, React, Tailwind CSS, HTML5, CSS3, Zustand, TanStack Table. Backend & DB: FastAPI, Node.js, .NET 10, GraphQL, REST APIs, PostgreSQL, SQLAlchemy, Alembic. Tools & Cloud: Git, GitHub, Docker, Vercel, Render, Visual Studio Code, Groq LLM, OpenRouter API. Core CS: 150+ DSA problems solved on LeetCode, CodeChef & TakeUForward, OOP, OS, DBMS, Computer Networks.`,
     actions: [
       {
         type: "scroll",
@@ -249,7 +273,7 @@ export const HIT_QA_ENTRIES: HitQAEntry[] = [
     id: "education",
     question: "Education & NPTEL certs?",
     keywords: ["education", "cgpa", "jecrc", "college", "university", "degree", "nptel", "cert", "certification", "rbse", "school", "12th", "10th"],
-    answer: `He is pursuing a B.Tech in Computer Science and Engineering at JECRC University, Jaipur (Expected 2027, 7.0 CGPA). Earlier: RBSE Class XII (79%, 2022) and Class X (84.83%, 2020). Certifications (NPTEL): Forest and their Management (Jan 2026), Environment and Development (Jul 2025), and Leadership and Team Effectiveness (Jan 2025).`,
+    answer: `He is pursuing a B.Tech in Computer Science and Engineering at JECRC University, Jaipur, Rajasthan (Expected 2027, CGPA: 7.0). Earlier: RBSE Class XII (79%, 2022) and Class X (84.83%, 2020). NPTEL Certifications: Forest and their Management (Jan 2026), Environment and Development (Jul 2025), and Leadership and Team Effectiveness (Jan 2025).`,
     actions: [
       {
         type: "scroll",
@@ -344,9 +368,9 @@ export function answerHitQuery(query: string): {
 }
 
 export const SURPRISE_FACTS: string[] = [
-  "Anvaya cut translation processing delay by 30% while handling 100+ requests across 30+ languages.",
-  "WorkFlow's AI HR Copilot answers employee queries automatically, saving HR teams an estimated 5+ hours per week across 4 role dashboards.",
-  "AARC combines YouTube transcript ingestion, AI summaries, inline ELI5 definitions, a vocab vault, and audio playback on FastAPI + PostgreSQL + Groq LLM.",
+  "Anvaya uses a zero-bundler workspace with 9 style presets, 30-language translation, and a Vercel Serverless OpenAI SDK proxy for OpenRouter.",
+  "WorkFlow unifies 16 HRMS modules across 4 role personas on Next.js, Zustand, TanStack Table, .NET 10, HotChocolate GraphQL, and MediatR CQRS.",
+  "AARC combines a dual-engine article/YouTube parser, SQLAlchemy + Alembic PostgreSQL isolation, Groq LLM ELI5 tooltips, PWA caching, and audio playback.",
   "Mohit has solved 150+ DSA problems across LeetCode, CodeChef, and TakeUForward alongside 3 NPTEL certifications.",
   "Off-duty, he balances backend and systems work with video games, sketching, and painting.",
 ];
