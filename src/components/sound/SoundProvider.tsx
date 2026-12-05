@@ -26,9 +26,15 @@ import {
   playScrollTick,
   playToggleOn,
   playTypeTick,
+  playWarriorAmbushKill,
   playWarriorAttackBerserker,
   playWarriorAttackRevolver,
   playWarriorAttackShotgun,
+  playWarriorBannerShoot,
+  playWarriorBannerSlash,
+  playWarriorDrop,
+  playWarriorFourthWallShot,
+  playWarriorFourthWallSlash,
   playWarriorHoverBerserker,
   playWarriorHoverGunslinger,
   playWarriorSwap,
@@ -269,6 +275,24 @@ export function SoundProvider({ children }: { children: ReactNode }) {
           break;
         case "warrior-swap":
           playWarriorSwap();
+          break;
+        case "warrior-drop":
+          playWarriorDrop();
+          break;
+        case "warrior-banner-shoot":
+          playWarriorBannerShoot();
+          break;
+        case "warrior-banner-slash":
+          playWarriorBannerSlash();
+          break;
+        case "warrior-fourthwall-slash":
+          playWarriorFourthWallSlash();
+          break;
+        case "warrior-fourthwall-shot":
+          playWarriorFourthWallShot();
+          break;
+        case "warrior-ambush-kill":
+          playWarriorAmbushKill();
           break;
         case "box-drag-start":
           break;

@@ -19,7 +19,14 @@ export type MotionEventType =
   | "warrior-attack-revolver"
   | "warrior-attack-shotgun"
   | "warrior-swap"
-  | "warrior-changed";
+  | "warrior-changed"
+  | "warrior-shockwave"
+  | "warrior-drop"
+  | "warrior-banner-shoot"
+  | "warrior-banner-slash"
+  | "warrior-fourthwall-slash"
+  | "warrior-fourthwall-shot"
+  | "warrior-ambush-kill";
 
 export interface MotionEventPayload {
   persona?: string;
@@ -31,6 +38,10 @@ export interface MotionEventPayload {
   vx?: number;
   vy?: number;
   count?: number;
+  x?: number;
+  y?: number;
+  radius?: number;
+  strength?: number;
 }
 
 export type MotionEventListener = (

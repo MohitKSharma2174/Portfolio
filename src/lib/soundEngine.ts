@@ -4,8 +4,22 @@ let audioCtx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
 let compressorNode: DynamicsCompressorNode | null = null;
 let sharedNoiseBuffer: AudioBuffer | null = null;
+let sharedDistortionCurve: Float32Array<ArrayBuffer> | null = null;
 
 const lastPlayedAt: Record<string, number> = {};
+
+function getDistortionCurve(): Float32Array<ArrayBuffer> {
+  if (sharedDistortionCurve) return sharedDistortionCurve;
+  const n = 256;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  const drive = 18;
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    curve[i] = ((3 + drive) * x * 20 * (Math.PI / 180)) / (Math.PI + drive * Math.abs(x));
+  }
+  sharedDistortionCurve = curve;
+  return curve;
+}
 
 function getAudioContextConstructor(): typeof AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -39,7 +53,7 @@ function ensureAudioGraph(): AudioContext | null {
   }
 
   if (!sharedNoiseBuffer && audioCtx) {
-    const length = Math.max(1, Math.floor(audioCtx.sampleRate * 0.35));
+    const length = Math.max(1, Math.floor(audioCtx.sampleRate * 0.65));
     const buffer = audioCtx.createBuffer(1, length, audioCtx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < length; i++) {
@@ -535,67 +549,413 @@ export function playWarriorHoverGunslinger(): void {
 }
 
 /**
- * Berserker Colossal Cleave: steel noise sweep (1900Hz -> 4200Hz) + deep impact thud (110Hz -> 48Hz).
+ * Shared heavy dark-fantasy colossal greatsword synthesis:
+ * 1) Massive downward air-displacement noise sweep (620Hz -> 130Hz, Q 1.4)
+ * 2) Gritty dark-iron tritone blade grind (98Hz + 138.6Hz) through waveshaper + resonant LPF (850Hz -> 260Hz)
+ * 3) Deep sub-bass cleave slam (110Hz -> 34Hz)
+ */
+function synthesizeHeavyGreatswordCleave(
+  ctx: AudioContext,
+  now: number,
+  subPeakGain = 0.34
+): void {
+  if (!masterGain || !sharedNoiseBuffer) return;
+
+  // 1. Massive Air-Displacement Whoosh (0ms -> 240ms)
+  const whoosh = ctx.createBufferSource();
+  whoosh.buffer = sharedNoiseBuffer;
+
+  const whooshBp = ctx.createBiquadFilter();
+  whooshBp.type = "bandpass";
+  whooshBp.frequency.setValueAtTime(620, now);
+  whooshBp.frequency.exponentialRampToValueAtTime(130, now + 0.24);
+  whooshBp.Q.setValueAtTime(1.4, now);
+
+  const whooshGain = ctx.createGain();
+  whooshGain.gain.setValueAtTime(0.001, now);
+  whooshGain.gain.linearRampToValueAtTime(0.24, now + 0.032);
+  whooshGain.gain.exponentialRampToValueAtTime(0.001, now + 0.245);
+
+  whoosh.connect(whooshBp);
+  whooshBp.connect(whooshGain);
+  whooshGain.connect(masterGain);
+  whoosh.start(now);
+  whoosh.stop(now + 0.25);
+
+  // 2. Gritty Dark-Iron Blade Grind (55ms -> 360ms): 98Hz G2 + 138.6Hz C#3 tritone
+  const grindAt = now + 0.055;
+  const grindEnd = now + 0.36;
+
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = getDistortionCurve();
+  shaper.oversample = "2x";
+
+  const grindLpf = ctx.createBiquadFilter();
+  grindLpf.type = "lowpass";
+  grindLpf.frequency.setValueAtTime(850, grindAt);
+  grindLpf.frequency.exponentialRampToValueAtTime(260, grindEnd);
+  grindLpf.Q.setValueAtTime(2.4, grindAt);
+
+  const grindGain = ctx.createGain();
+  grindGain.gain.setValueAtTime(0.001, grindAt);
+  grindGain.gain.linearRampToValueAtTime(0.16, grindAt + 0.025);
+  grindGain.gain.exponentialRampToValueAtTime(0.001, grindEnd);
+
+  const oscLow = ctx.createOscillator();
+  oscLow.type = "sawtooth";
+  oscLow.frequency.setValueAtTime(98.0, grindAt);
+  oscLow.frequency.exponentialRampToValueAtTime(82.0, grindEnd);
+
+  const oscTritone = ctx.createOscillator();
+  oscTritone.type = "square";
+  oscTritone.frequency.setValueAtTime(138.6, grindAt);
+  oscTritone.frequency.exponentialRampToValueAtTime(116.0, grindEnd);
+
+  oscLow.connect(shaper);
+  oscTritone.connect(shaper);
+  shaper.connect(grindLpf);
+  grindLpf.connect(grindGain);
+  grindGain.connect(masterGain);
+
+  oscLow.start(grindAt);
+  oscTritone.start(grindAt);
+  oscLow.stop(grindEnd + 0.01);
+  oscTritone.stop(grindEnd + 0.01);
+
+  // 3. Deep Sub-Bass Cleave Slam (70ms -> 420ms)
+  const slamAt = now + 0.07;
+  const slamEnd = now + 0.42;
+  const sub = ctx.createOscillator();
+  sub.type = "sine";
+  sub.frequency.setValueAtTime(110, slamAt);
+  sub.frequency.exponentialRampToValueAtTime(34, slamEnd);
+
+  const subTri = ctx.createOscillator();
+  subTri.type = "triangle";
+  subTri.frequency.setValueAtTime(110, slamAt);
+  subTri.frequency.exponentialRampToValueAtTime(42, now + 0.24);
+
+  const subGain = ctx.createGain();
+  subGain.gain.setValueAtTime(0.001, slamAt);
+  subGain.gain.linearRampToValueAtTime(subPeakGain, slamAt + 0.012);
+  subGain.gain.exponentialRampToValueAtTime(0.001, slamEnd);
+
+  const subTriGain = ctx.createGain();
+  subTriGain.gain.setValueAtTime(0.001, slamAt);
+  subTriGain.gain.linearRampToValueAtTime(subPeakGain * 0.42, slamAt + 0.008);
+  subTriGain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+
+  sub.connect(subGain);
+  subTri.connect(subTriGain);
+  subGain.connect(masterGain);
+  subTriGain.connect(masterGain);
+
+  sub.start(slamAt);
+  subTri.start(slamAt);
+  sub.stop(slamEnd + 0.01);
+  subTri.stop(now + 0.26);
+}
+
+/**
+ * Shared irregular high-pass glass-fracture crackle bursts over ~180ms.
+ */
+function synthesizeGlassFracture(ctx: AudioContext, startAt: number): void {
+  if (!masterGain || !sharedNoiseBuffer) return;
+
+  const shards = [
+    { offset: 0, freq: 2600, dur: 0.048, gain: 0.2 },
+    { offset: 0.036, freq: 4100, dur: 0.042, gain: 0.18 },
+    { offset: 0.082, freq: 3200, dur: 0.052, gain: 0.16 },
+    { offset: 0.132, freq: 5000, dur: 0.048, gain: 0.14 },
+  ];
+
+  for (const shard of shards) {
+    const t = startAt + shard.offset;
+    const src = ctx.createBufferSource();
+    src.buffer = sharedNoiseBuffer;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.setValueAtTime(shard.freq, t);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(shard.gain, t + 0.003);
+    g.gain.exponentialRampToValueAtTime(0.001, t + shard.dur);
+
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(masterGain);
+    src.start(t);
+    src.stop(t + shard.dur + 0.005);
+  }
+}
+
+/**
+ * Berserker Colossal Cleave: brutal dark-fantasy heavy greatsword synthesis.
  */
 export function playWarriorAttackBerserker(): void {
   const ctx = acquireVoice("warrior-attack-berserker", 280);
-  if (!ctx || !masterGain || !sharedNoiseBuffer) return;
+  if (!ctx) return;
+  synthesizeHeavyGreatswordCleave(ctx, ctx.currentTime, 0.34);
+}
 
+/**
+ * Banner empty-space slash: heavy dark-fantasy greatsword arc.
+ */
+export function playWarriorBannerSlash(): void {
+  const ctx = acquireVoice("warrior-banner-slash", 220);
+  if (!ctx) return;
+  synthesizeHeavyGreatswordCleave(ctx, ctx.currentTime, 0.32);
+}
+
+/**
+ * Berserker banner-contained fourth-wall slash: heavy greatsword + glass-fracture crackle + anvil thud.
+ */
+export function playWarriorFourthWallSlash(): void {
+  const ctx = acquireVoice("warrior-fourthwall-slash", 320);
+  if (!ctx || !masterGain) return;
   const now = ctx.currentTime;
 
-  // Heavy steel cleave noise sweep
-  const noise = ctx.createBufferSource();
-  noise.buffer = sharedNoiseBuffer;
+  synthesizeHeavyGreatswordCleave(ctx, now, 0.36);
+  synthesizeGlassFracture(ctx, now + 0.075);
 
-  const bandpass = ctx.createBiquadFilter();
-  bandpass.type = "bandpass";
-  bandpass.frequency.setValueAtTime(1900, now);
-  bandpass.frequency.exponentialRampToValueAtTime(4200, now + 0.14);
-  bandpass.Q.setValueAtTime(2.6, now);
+  // Deep anvil-like impact thud (95Hz -> 30Hz)
+  const anvilAt = now + 0.08;
+  const anvil = ctx.createOscillator();
+  anvil.type = "triangle";
+  anvil.frequency.setValueAtTime(95, anvilAt);
+  anvil.frequency.exponentialRampToValueAtTime(30, anvilAt + 0.26);
 
-  const noiseGain = ctx.createGain();
-  noiseGain.gain.setValueAtTime(0.001, now);
-  noiseGain.gain.linearRampToValueAtTime(0.18, now + 0.015);
-  noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.165);
+  const anvilGain = ctx.createGain();
+  anvilGain.gain.setValueAtTime(0.001, anvilAt);
+  anvilGain.gain.linearRampToValueAtTime(0.28, anvilAt + 0.008);
+  anvilGain.gain.exponentialRampToValueAtTime(0.001, anvilAt + 0.27);
 
-  noise.connect(bandpass);
-  bandpass.connect(noiseGain);
-  noiseGain.connect(masterGain);
-  noise.start(now);
-  noise.stop(now + 0.17);
+  anvil.connect(anvilGain);
+  anvilGain.connect(masterGain);
+  anvil.start(anvilAt);
+  anvil.stop(anvilAt + 0.28);
+}
 
-  // Heavy clang & ground impact thud (110Hz -> 48Hz)
-  const thudAt = now + 0.055;
+/**
+ * Character drop onto banner floor: deep weighted floor thud (135Hz -> 48Hz) + dust rustle.
+ */
+export function playWarriorDrop(): void {
+  const ctx = acquireVoice("warrior-drop", 120);
+  if (!ctx || !masterGain || !sharedNoiseBuffer) return;
+  const now = ctx.currentTime;
+
   const thud = ctx.createOscillator();
   thud.type = "sine";
-  thud.frequency.setValueAtTime(110, thudAt);
-  thud.frequency.exponentialRampToValueAtTime(48, thudAt + 0.14);
+  thud.frequency.setValueAtTime(135, now);
+  thud.frequency.exponentialRampToValueAtTime(48, now + 0.13);
 
   const thudGain = ctx.createGain();
-  thudGain.gain.setValueAtTime(0.001, thudAt);
-  thudGain.gain.linearRampToValueAtTime(0.22, thudAt + 0.008);
-  thudGain.gain.exponentialRampToValueAtTime(0.001, thudAt + 0.16);
+  thudGain.gain.setValueAtTime(0.001, now);
+  thudGain.gain.linearRampToValueAtTime(0.24, now + 0.006);
+  thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
 
   thud.connect(thudGain);
   thudGain.connect(masterGain);
-  thud.start(thudAt);
-  thud.stop(thudAt + 0.165);
+  thud.start(now);
+  thud.stop(now + 0.145);
 
-  // Metallic clang overtone
-  const clang = ctx.createOscillator();
-  clang.type = "triangle";
-  clang.frequency.setValueAtTime(2400, thudAt);
-  clang.frequency.exponentialRampToValueAtTime(1450, thudAt + 0.12);
+  const dust = ctx.createBufferSource();
+  dust.buffer = sharedNoiseBuffer;
+  const lp = ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.setValueAtTime(480, now);
 
-  const clangGain = ctx.createGain();
-  clangGain.gain.setValueAtTime(0.001, thudAt);
-  clangGain.gain.linearRampToValueAtTime(0.11, thudAt + 0.006);
-  clangGain.gain.exponentialRampToValueAtTime(0.001, thudAt + 0.15);
+  const dustGain = ctx.createGain();
+  dustGain.gain.setValueAtTime(0.075, now);
+  dustGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
 
-  clang.connect(clangGain);
-  clangGain.connect(masterGain);
-  clang.start(thudAt);
-  clang.stop(thudAt + 0.155);
+  dust.connect(lp);
+  lp.connect(dustGain);
+  dustGain.connect(masterGain);
+  dust.start(now);
+  dust.stop(now + 0.1);
+}
+
+/**
+ * Gunslinger banner shot: crisp revolver crack (1450Hz -> 240Hz) + distant metallic ricochet ping.
+ */
+export function playWarriorBannerShoot(): void {
+  const ctx = acquireVoice("warrior-banner-shoot", 110);
+  if (!ctx || !masterGain || !sharedNoiseBuffer) return;
+  const now = ctx.currentTime;
+
+  const crack = ctx.createOscillator();
+  crack.type = "triangle";
+  crack.frequency.setValueAtTime(1450, now);
+  crack.frequency.exponentialRampToValueAtTime(240, now + 0.055);
+
+  const crackGain = ctx.createGain();
+  crackGain.gain.setValueAtTime(0.001, now);
+  crackGain.gain.linearRampToValueAtTime(0.2, now + 0.004);
+  crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.068);
+
+  crack.connect(crackGain);
+  crackGain.connect(masterGain);
+  crack.start(now);
+  crack.stop(now + 0.072);
+
+  const snap = ctx.createBufferSource();
+  snap.buffer = sharedNoiseBuffer;
+  const hp = ctx.createBiquadFilter();
+  hp.type = "highpass";
+  hp.frequency.setValueAtTime(1600, now);
+
+  const snapGain = ctx.createGain();
+  snapGain.gain.setValueAtTime(0.14, now);
+  snapGain.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
+
+  snap.connect(hp);
+  hp.connect(snapGain);
+  snapGain.connect(masterGain);
+  snap.start(now);
+  snap.stop(now + 0.046);
+
+  // Distant ricochet ping at +110ms
+  const pingAt = now + 0.11;
+  const ping = ctx.createOscillator();
+  ping.type = "sine";
+  ping.frequency.setValueAtTime(2400, pingAt);
+  ping.frequency.exponentialRampToValueAtTime(1650, pingAt + 0.09);
+
+  const pingGain = ctx.createGain();
+  pingGain.gain.setValueAtTime(0.001, pingAt);
+  pingGain.gain.linearRampToValueAtTime(0.065, pingAt + 0.005);
+  pingGain.gain.exponentialRampToValueAtTime(0.001, pingAt + 0.095);
+
+  ping.connect(pingGain);
+  pingGain.connect(masterGain);
+  ping.start(pingAt);
+  ping.stop(pingAt + 0.1);
+}
+
+/**
+ * Gunslinger banner-contained fourth-wall shot: loud close-range boom + radial glass fracture.
+ */
+export function playWarriorFourthWallShot(): void {
+  const ctx = acquireVoice("warrior-fourthwall-shot", 320);
+  if (!ctx || !masterGain || !sharedNoiseBuffer) return;
+  const now = ctx.currentTime;
+
+  const boom = ctx.createOscillator();
+  boom.type = "sine";
+  boom.frequency.setValueAtTime(118, now);
+  boom.frequency.exponentialRampToValueAtTime(36, now + 0.18);
+
+  const boomGain = ctx.createGain();
+  boomGain.gain.setValueAtTime(0.001, now);
+  boomGain.gain.linearRampToValueAtTime(0.3, now + 0.005);
+  boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+
+  boom.connect(boomGain);
+  boomGain.connect(masterGain);
+  boom.start(now);
+  boom.stop(now + 0.21);
+
+  const crack = ctx.createOscillator();
+  crack.type = "triangle";
+  crack.frequency.setValueAtTime(1500, now);
+  crack.frequency.exponentialRampToValueAtTime(220, now + 0.065);
+
+  const crackGain = ctx.createGain();
+  crackGain.gain.setValueAtTime(0.001, now);
+  crackGain.gain.linearRampToValueAtTime(0.22, now + 0.004);
+  crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+  crack.connect(crackGain);
+  crackGain.connect(masterGain);
+  crack.start(now);
+  crack.stop(now + 0.08);
+
+  synthesizeGlassFracture(ctx, now + 0.012);
+}
+
+/**
+ * Ambush elimination sequence SFX: dramatic entrance whoosh + elimination blast + weapon flourish.
+ */
+export function playWarriorAmbushKill(): void {
+  const ctx = acquireVoice("warrior-ambush-kill", 900);
+  if (!ctx || !masterGain || !sharedNoiseBuffer) return;
+  const now = ctx.currentTime;
+
+  // 1. Entrance whoosh (180ms -> 400ms)
+  const enterAt = now + 0.18;
+  const whoosh = ctx.createBufferSource();
+  whoosh.buffer = sharedNoiseBuffer;
+  const bp = ctx.createBiquadFilter();
+  bp.type = "bandpass";
+  bp.frequency.setValueAtTime(520, enterAt);
+  bp.frequency.exponentialRampToValueAtTime(140, enterAt + 0.22);
+  bp.Q.setValueAtTime(1.5, enterAt);
+
+  const whooshGain = ctx.createGain();
+  whooshGain.gain.setValueAtTime(0.001, enterAt);
+  whooshGain.gain.linearRampToValueAtTime(0.2, enterAt + 0.025);
+  whooshGain.gain.exponentialRampToValueAtTime(0.001, enterAt + 0.23);
+
+  whoosh.connect(bp);
+  bp.connect(whooshGain);
+  whooshGain.connect(masterGain);
+  whoosh.start(enterAt);
+  whoosh.stop(enterAt + 0.24);
+
+  // 2. Heavy elimination impact explosion (+340ms)
+  const hitAt = now + 0.34;
+  const sub = ctx.createOscillator();
+  sub.type = "sine";
+  sub.frequency.setValueAtTime(108, hitAt);
+  sub.frequency.exponentialRampToValueAtTime(32, hitAt + 0.32);
+
+  const subGain = ctx.createGain();
+  subGain.gain.setValueAtTime(0.001, hitAt);
+  subGain.gain.linearRampToValueAtTime(0.36, hitAt + 0.01);
+  subGain.gain.exponentialRampToValueAtTime(0.001, hitAt + 0.34);
+
+  sub.connect(subGain);
+  subGain.connect(masterGain);
+  sub.start(hitAt);
+  sub.stop(hitAt + 0.35);
+
+  const blast = ctx.createBufferSource();
+  blast.buffer = sharedNoiseBuffer;
+  const lp = ctx.createBiquadFilter();
+  lp.type = "lowpass";
+  lp.frequency.setValueAtTime(1800, hitAt);
+  lp.frequency.exponentialRampToValueAtTime(220, hitAt + 0.28);
+
+  const blastGain = ctx.createGain();
+  blastGain.gain.setValueAtTime(0.001, hitAt);
+  blastGain.gain.linearRampToValueAtTime(0.26, hitAt + 0.008);
+  blastGain.gain.exponentialRampToValueAtTime(0.001, hitAt + 0.3);
+
+  blast.connect(lp);
+  lp.connect(blastGain);
+  blastGain.connect(masterGain);
+  blast.start(hitAt);
+  blast.stop(hitAt + 0.31);
+
+  // 3. Victory weapon flourish (+980ms)
+  const flourishAt = now + 0.98;
+  const flourish = ctx.createOscillator();
+  flourish.type = "triangle";
+  flourish.frequency.setValueAtTime(1650, flourishAt);
+  flourish.frequency.exponentialRampToValueAtTime(1120, flourishAt + 0.14);
+
+  const fGain = ctx.createGain();
+  fGain.gain.setValueAtTime(0.001, flourishAt);
+  fGain.gain.linearRampToValueAtTime(0.08, flourishAt + 0.006);
+  fGain.gain.exponentialRampToValueAtTime(0.001, flourishAt + 0.15);
+
+  flourish.connect(fGain);
+  fGain.connect(masterGain);
+  flourish.start(flourishAt);
+  flourish.stop(flourishAt + 0.16);
 }
 
 /**

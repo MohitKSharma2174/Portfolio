@@ -10,10 +10,6 @@ import { WireframeBoxReveal } from "@/components/motion/WireframeBoxReveal";
 import { CursorTypewriter } from "@/components/motion/CursorTypewriter";
 import { FigmaCursor } from "@/components/motion/FigmaCursor";
 import { useIntro } from "@/components/motion/IntroContext";
-import {
-  WarriorBuddy,
-  type BoxBounceKind,
-} from "@/components/hero/WarriorBuddy";
 import { HeroBanner } from "@/components/hero/HeroBanner";
 import type { WarriorId } from "@/components/hero/WarriorSprites";
 
@@ -49,139 +45,6 @@ const HOVER_IDENTITIES = [
     className: "font-serif italic font-medium text-violet-400 tracking-wide",
   },
 ] as const;
-
-interface WarriorFigmaFrameProps {
-  activeWarrior: WarriorId;
-  onWarriorChange: (next: WarriorId) => void;
-  skipImmediately: boolean;
-  reducedMotion: boolean;
-}
-
-function WarriorFigmaFrame({
-  activeWarrior,
-  onWarriorChange,
-  skipImmediately,
-  reducedMotion,
-}: WarriorFigmaFrameProps) {
-  const frameRef = useRef<HTMLSpanElement>(null);
-  const recoilTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const [dimensions, setDimensions] = useState<{
-    width: number;
-    height: number;
-  } | null>(null);
-  const [recoilY, setRecoilY] = useState(0);
-  // Snapshot initial skip state on mount so hero completion never replays spawn drop
-  const [animateSpawnDrop] = useState(() => !skipImmediately);
-
-  useEffect(() => {
-    const node = frameRef.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-
-    const measure = () => {
-      const rect = node.getBoundingClientRect();
-      const width = Math.round(rect.width);
-      const height = Math.round(rect.height);
-      if (width <= 0 || height <= 0) return;
-      setDimensions((prev) =>
-        prev && prev.width === width && prev.height === height
-          ? prev
-          : { width, height }
-      );
-    };
-
-    const raf = requestAnimationFrame(measure);
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-
-    return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
-    };
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (recoilTimerRef.current) {
-        clearTimeout(recoilTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleBoxBounce = useCallback(
-    (kind: BoxBounceKind) => {
-      if (reducedMotion) return;
-      if (recoilTimerRef.current) clearTimeout(recoilTimerRef.current);
-      setRecoilY(kind === "shotgun" ? 1.5 : 2);
-      recoilTimerRef.current = setTimeout(() => {
-        setRecoilY(0);
-      }, 125);
-    },
-    [reducedMotion]
-  );
-
-  const isBerserker = activeWarrior === "berserker";
-  const borderAccent = isBerserker
-    ? "border-red-500/70"
-    : "border-amber-500/70";
-  const handleAccent = isBerserker ? "border-red-500" : "border-amber-500";
-  const pillAccent = isBerserker
-    ? "bg-red-600 text-zinc-50"
-    : "bg-amber-500 text-zinc-950";
-
-  return (
-    <motion.span
-      ref={frameRef}
-      data-figma-selection="true"
-      animate={{ y: recoilY }}
-      transition={{ type: "spring", stiffness: 620, damping: 24 }}
-      className={`relative inline-block mb-3.5 sm:mb-4 border transition-colors duration-300 ${borderAccent}`}
-    >
-      {/* 4 corner 4x4 resize handles */}
-      <span
-        aria-hidden="true"
-        className={`pointer-events-none absolute -top-[2.5px] -left-[2.5px] w-1 h-1 bg-zinc-100 border transition-colors duration-300 ${handleAccent}`}
-      />
-      <span
-        aria-hidden="true"
-        className={`pointer-events-none absolute -top-[2.5px] -right-[2.5px] w-1 h-1 bg-zinc-100 border transition-colors duration-300 ${handleAccent}`}
-      />
-      <span
-        aria-hidden="true"
-        className={`pointer-events-none absolute -bottom-[2.5px] -left-[2.5px] w-1 h-1 bg-zinc-100 border transition-colors duration-300 ${handleAccent}`}
-      />
-      <span
-        aria-hidden="true"
-        className={`pointer-events-none absolute -bottom-[2.5px] -right-[2.5px] w-1 h-1 bg-zinc-100 border transition-colors duration-300 ${handleAccent}`}
-      />
-
-      {/* Perched 2-Character 16-bit Pixel Roster + Swap Hint */}
-      <WarriorBuddy
-        activeWarrior={activeWarrior}
-        onWarriorChange={onWarriorChange}
-        onBoxBounce={handleBoxBounce}
-        animateSpawnDrop={animateSpawnDrop}
-        reducedMotion={reducedMotion}
-      />
-
-      {/* Highlighted primary copy */}
-      <span className="relative z-10 inline-block text-zinc-100 px-1 sm:px-2 py-0.5 whitespace-nowrap">
-        web apps and
-      </span>
-
-      {/* Centered bottom W x H monospace dimension pill */}
-      {dimensions ? (
-        <span
-          aria-hidden="true"
-          data-figma-dimensions="true"
-          className={`pointer-events-none select-none absolute -bottom-[17px] left-1/2 -translate-x-1/2 font-mono text-[9px] font-semibold tracking-tight leading-none px-1.5 py-[3px] rounded shadow-sm whitespace-nowrap transition-colors duration-300 ${pillAccent}`}
-        >
-          {dimensions.width} × {dimensions.height}
-        </span>
-      ) : null}
-    </motion.span>
-  );
-}
 
 export function HeroSection({
   hasAvatar,
@@ -371,6 +234,7 @@ export function HeroSection({
       >
         <HeroBanner
           activeWarrior={activeWarrior}
+          onWarriorChange={handleWarriorChange}
           reducedMotion={reducedMotion}
         />
       </WireframeBoxReveal>
@@ -463,7 +327,7 @@ export function HeroSection({
           </h1>
         )}
 
-        {/* 2. Two-Line Bold Tagline + Interactive Figma Selection Box + 2-Character Roster */}
+        {/* 2. Two-Line Bold Editorial Tagline */}
         <div className="mt-2 sm:mt-2.5">
           <CursorTypewriter
             as="div"
@@ -477,29 +341,16 @@ export function HeroSection({
             delayMs={1050}
             placeholder={
               <span className="block">
-                Building full-stack{" "}
-                <span className="inline-block px-1 sm:px-2 py-0.5 mb-3.5 sm:mb-4 border border-transparent whitespace-nowrap">
-                  web apps and
-                </span>
-                <span className="block mt-1 text-zinc-400">
-                  real-world AI tools.
-                </span>
+                Building full-stack web apps and
+                <span className="block mt-1">real-world AI tools.</span>
               </span>
             }
             className="text-[21px] sm:text-[32px] font-semibold tracking-tight leading-[1.3] text-zinc-400"
           >
-            <div>
-              Building full-stack{" "}
-              <WarriorFigmaFrame
-                activeWarrior={activeWarrior}
-                onWarriorChange={handleWarriorChange}
-                skipImmediately={skipImmediately}
-                reducedMotion={reducedMotion}
-              />
-              <span className="block mt-1 text-zinc-400">
-                real-world AI tools.
-              </span>
-            </div>
+            <span className="block">
+              Building full-stack web apps and
+              <span className="block mt-1">real-world AI tools.</span>
+            </span>
           </CursorTypewriter>
         </div>
 

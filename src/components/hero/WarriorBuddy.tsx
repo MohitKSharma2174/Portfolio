@@ -1,94 +1,136 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { emitMotionEvent, subscribeMotionEvent } from "@/lib/motionEvents";
 import {
   WARRIOR_META,
   WarriorSprite,
+  type WarriorFacing,
   type WarriorId,
   type WarriorStance,
 } from "./WarriorSprites";
 
-export type BoxBounceKind = "cleave" | "shotgun" | "land";
+export interface BannerActionSignal {
+  id: number;
+  kind: "shoot" | "slash";
+  targetX: number;
+  targetY: number;
+  facing: WarriorFacing;
+}
+
+export interface AmbushOverlayState {
+  from: WarriorId;
+  to: WarriorId;
+  phase: 1 | 2 | 3 | 4;
+  targetXPct: number;
+  attackerXPct: number;
+  facingToTarget: WarriorFacing;
+}
 
 interface WarriorBuddyProps {
   activeWarrior: WarriorId;
-  onWarriorChange: (next: WarriorId) => void;
-  onBoxBounce: (kind: BoxBounceKind) => void;
-  animateSpawnDrop: boolean;
+  warriorXPct: number;
+  warriorY: number;
+  isDragging: boolean;
+  isDropping: boolean;
+  dropDurationMs: number;
+  bannerSize: { width: number; height: number };
+  cursorPos: { x: number; y: number } | null;
+  bannerAction: BannerActionSignal | null;
+  ambushState: AmbushOverlayState | null;
   reducedMotion: boolean;
+  onDragStart: () => void;
+  onDragMove: (nextCenterPx: number, nextY: number) => void;
+  onDragEnd: (releaseCenterPx: number, releaseY: number) => void;
+  onFourthWallAttack: (kind: "slash" | "shot", originX: number, originY: number) => void;
+  onStartAmbushSwap: (from: WarriorId, to: WarriorId, currentXPct: number) => void;
 }
 
-interface TransitionState {
-  from: WarriorId;
-  to: WarriorId;
-  phase: "exit" | "enter";
+const DRAG_THRESHOLD_PX = 6;
+
+const SHELL_CASINGS = [0, 1, 2] as const;
+
+export function getCharSizePx(bannerWidth: number): number {
+  return bannerWidth > 0 && bannerWidth < 640 ? 96 : 132;
 }
 
-type AttackKind = "cleave" | "revolver" | "shotgun";
+export function clampWarriorFloorPos(
+  centerPx: number,
+  yOffset: number,
+  bannerWidth: number,
+  bannerHeight: number
+): { leftPx: number; centerPx: number; xPct: number; y: number } {
+  const charW = getCharSizePx(bannerWidth);
+  const halfW = charW / 2;
+  // Never overlap the bottom-left circular avatar (ml-5 + 72px = 92px, or >= 18% on desktop)
+  const minLeft = Math.max(bannerWidth * 0.18, 96);
+  const maxLeft = Math.max(minLeft, bannerWidth - charW - 6);
+  const clampedLeft = Math.min(maxLeft, Math.max(minLeft, centerPx - halfW));
+  const clampedCenter = clampedLeft + halfW;
+  const maxLift = Math.max(12, bannerHeight - charW + 8);
+  const clampedY = Math.min(0, Math.max(-maxLift, yOffset));
 
-interface AttackFx {
-  id: number;
-  kind: AttackKind;
+  return {
+    leftPx: clampedLeft,
+    centerPx: clampedCenter,
+    xPct: bannerWidth > 0 ? (clampedCenter / bannerWidth) * 100 : 50,
+    y: clampedY,
+  };
 }
-
-const CLEAVE_SPARKS = [
-  { x: "14%", y: "26%", dx: -14, dy: -10, color: "#EF4444" },
-  { x: "28%", y: "40%", dx: 10, dy: -15, color: "#FEF3C7" },
-  { x: "44%", y: "52%", dx: -10, dy: 14, color: "#DC2626" },
-  { x: "58%", y: "58%", dx: 12, dy: -12, color: "#F59E0B" },
-  { x: "72%", y: "66%", dx: 16, dy: 10, color: "#EF4444" },
-  { x: "84%", y: "74%", dx: 18, dy: -6, color: "#FBBF24" },
-  { x: "90%", y: "60%", dx: 14, dy: 14, color: "#DC2626" },
-] as const;
-
-const SHOTGUN_SMOKE = [
-  { dx: 18, dy: -8, size: 7, color: "#E4E4E7" },
-  { dx: 34, dy: -14, size: 8, color: "#A1A1AA" },
-  { dx: 48, dy: -4, size: 6, color: "#71717A" },
-  { dx: 26, dy: 4, size: 6, color: "#D4D4D8" },
-] as const;
-
-const BERSERKER_EXIT_BURST = [
-  { dx: -18, dy: -14, size: 6, color: "#DC2626" },
-  { dx: 16, dy: -18, size: 6, color: "#EF4444" },
-  { dx: -12, dy: -26, size: 5, color: "#F59E0B" },
-  { dx: 20, dy: -6, size: 7, color: "#3F3F46" },
-  { dx: -22, dy: -2, size: 6, color: "#7F1D1D" },
-  { dx: 4, dy: -22, size: 6, color: "#52525B" },
-] as const;
-
-const GUNSLINGER_EXIT_CLOUD = [
-  { dx: -16, dy: -6, size: 7, color: "#A1A1AA" },
-  { dx: 16, dy: -8, size: 7, color: "#D4D4D8" },
-  { dx: -10, dy: -18, size: 6, color: "#F59E0B" },
-  { dx: 12, dy: -16, size: 5, color: "#FBBF24" },
-  { dx: 0, dy: -12, size: 8, color: "#71717A" },
-] as const;
 
 export function WarriorBuddy({
   activeWarrior,
-  onWarriorChange,
-  onBoxBounce,
-  animateSpawnDrop,
+  warriorXPct,
+  warriorY,
+  isDragging,
+  isDropping,
+  dropDurationMs,
+  bannerSize,
+  cursorPos,
+  bannerAction,
+  ambushState,
   reducedMotion,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
+  onFourthWallAttack,
+  onStartAmbushSwap,
 }: WarriorBuddyProps) {
   const [clickCount, setClickCount] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
-  const [activeAttack, setActiveAttack] = useState<AttackKind | null>(null);
+  const [activeAttack, setActiveAttack] = useState<
+    "cleave" | "revolver" | "fourthwall" | null
+  >(null);
   const [shotFlashIdx, setShotFlashIdx] = useState(0);
-  const [attackFx, setAttackFx] = useState<AttackFx | null>(null);
-  const [transition, setTransition] = useState<TransitionState | null>(null);
+  const [shellBurstId, setShellBurstId] = useState<number | null>(null);
+  const [landingBounce, setLandingBounce] = useState(false);
   const [idleFrame, setIdleFrame] = useState<0 | 1 | 2 | 3>(0);
   const [glintStep, setGlintStep] = useState(0);
   const [dripStep, setDripStep] = useState(0);
   const [smokePhase, setSmokePhase] = useState(0);
   const [isSleeping, setIsSleeping] = useState(false);
 
-  const isTransitioningRef = useRef(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
-  const attackCounterRef = useRef(0);
+  const prevDroppingRef = useRef(false);
+  const shellCounterRef = useRef(0);
+  const suppressNextClickRef = useRef(false);
+
+  const dragRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startCenterPx: number;
+    startY: number;
+    activeDrag: boolean;
+  } | null>(null);
 
   const scheduleTimer = useCallback((fn: () => void, ms: number) => {
     const id = setTimeout(fn, ms);
@@ -103,16 +145,56 @@ export function WarriorBuddy({
     };
   }, []);
 
-  // Spawn snap sound when dropping in right after Phase 2 tagline completes
+  // Reset click counter whenever active warrior switches
   useEffect(() => {
-    if (!animateSpawnDrop || reducedMotion) return;
-    const id = setTimeout(() => {
-      emitMotionEvent("box-snap", { label: "warrior-spawn" });
-    }, 150);
-    return () => clearTimeout(id);
-  }, [animateSpawnDrop, reducedMotion]);
+    const raf = requestAnimationFrame(() => {
+      setClickCount(0);
+      setActiveAttack(null);
+      setShotFlashIdx(0);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [activeWarrior]);
 
-  // State 5: Sync Hit's sleep & wake signals
+  // Landing squash-and-stretch bounce when drop settles
+  useEffect(() => {
+    if (prevDroppingRef.current && !isDropping && !reducedMotion) {
+      const raf = requestAnimationFrame(() => setLandingBounce(true));
+      const t = setTimeout(() => setLandingBounce(false), 240);
+      prevDroppingRef.current = isDropping;
+      return () => {
+        cancelAnimationFrame(raf);
+        clearTimeout(t);
+      };
+    }
+    prevDroppingRef.current = isDropping;
+  }, [isDropping, reducedMotion]);
+
+  // React to empty-banner shoot/slash clicks
+  useEffect(() => {
+    if (!bannerAction) return;
+    const raf = requestAnimationFrame(() => {
+      setIsSleeping(false);
+      if (bannerAction.kind === "shoot") {
+        setActiveAttack("revolver");
+        setShotFlashIdx(1);
+        shellCounterRef.current += 1;
+        setShellBurstId(shellCounterRef.current);
+      } else {
+        setActiveAttack("cleave");
+      }
+    });
+    const tFlash = setTimeout(() => setShotFlashIdx(0), 75);
+    const tEnd = setTimeout(() => setActiveAttack(null), 260);
+    const tShell = setTimeout(() => setShellBurstId(null), 460);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(tFlash);
+      clearTimeout(tEnd);
+      clearTimeout(tShell);
+    };
+  }, [bannerAction]);
+
+  // Sync Hit's sleep & wake signals
   useEffect(() => {
     return subscribeMotionEvent((type) => {
       if (type === "hit-sleep") {
@@ -123,18 +205,20 @@ export function WarriorBuddy({
     });
   }, []);
 
-  // State 1 & 2: 4-frame idle/hover animation cadence (Berserker cape whips faster on hover)
+  // 4-frame idle/hover animation cadence
   useEffect(() => {
     if (reducedMotion) return;
     const cadenceMs =
-      activeWarrior === "berserker" && isHovered ? 130 : 280;
+      activeWarrior === "berserker" && (isHovered || cursorPos !== null)
+        ? 135
+        : 280;
     const interval = setInterval(() => {
       setIdleFrame((prev) => ((prev + 1) % 4) as 0 | 1 | 2 | 3);
     }, cadenceMs);
     return () => clearInterval(interval);
-  }, [activeWarrior, isHovered, reducedMotion]);
+  }, [activeWarrior, isHovered, cursorPos, reducedMotion]);
 
-  // Berserker idle metallic blade glint & crimson blood droplet every ~3.2s
+  // Berserker metallic blade glint & crimson blood droplet
   useEffect(() => {
     if (reducedMotion || activeWarrior !== "berserker") return;
     let stepTimers: Array<ReturnType<typeof setTimeout>> = [];
@@ -160,7 +244,7 @@ export function WarriorBuddy({
     };
   }, [activeWarrior, reducedMotion]);
 
-  // Gunslinger curling cigar smoke puff phase loop (slower when sleeping)
+  // Gunslinger gunsmoke puff loop
   useEffect(() => {
     if (reducedMotion || activeWarrior !== "gunslinger") return;
     const cadenceMs = isSleeping && !isHovered ? 520 : 320;
@@ -170,10 +254,22 @@ export function WarriorBuddy({
     return () => clearInterval(interval);
   }, [activeWarrior, isSleeping, isHovered, reducedMotion]);
 
+  const bannerW = bannerSize.width || 690;
+  const bannerH = bannerSize.height || 208;
+  const charSize = getCharSizePx(bannerW);
+  const clamped = clampWarriorFloorPos(
+    (warriorXPct / 100) * bannerW,
+    warriorY,
+    bannerW,
+    bannerH
+  );
+
+  const isAmbushing = Boolean(ambushState);
+
   const handleMouseEnter = () => {
     setIsSleeping(false);
     setIsHovered(true);
-    if (isTransitioningRef.current) return;
+    if (isAmbushing || isDragging) return;
 
     if (activeWarrior === "berserker") {
       emitMotionEvent("warrior-hover-berserker", { label: "berserker-hover" });
@@ -186,458 +282,416 @@ export function WarriorBuddy({
     setIsHovered(false);
   };
 
+  const handlePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 || isAmbushing) return;
+    setIsSleeping(false);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer errors
+    }
+
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startCenterPx: clamped.centerPx,
+      startY: clamped.y,
+      activeDrag: false,
+    };
+  };
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId || isAmbushing) return;
+
+    const dx = e.clientX - d.startClientX;
+    const dy = e.clientY - d.startClientY;
+
+    if (!d.activeDrag) {
+      if (Math.hypot(dx, dy) <= DRAG_THRESHOLD_PX) return;
+      d.activeDrag = true;
+      onDragStart();
+    }
+
+    onDragMove(d.startCenterPx + dx, d.startY + dy);
+  };
+
+  const finishPointerDrag = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore capture errors
+    }
+
+    const dx = e.clientX - d.startClientX;
+    const dy = e.clientY - d.startClientY;
+    const wasDrag = d.activeDrag;
+    dragRef.current = null;
+
+    if (wasDrag) {
+      suppressNextClickRef.current = true;
+      scheduleTimer(() => {
+        suppressNextClickRef.current = false;
+      }, 120);
+      onDragEnd(d.startCenterPx + dx, d.startY + dy);
+    }
+  };
+
   const handleClick = () => {
-    if (isTransitioningRef.current) return;
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    if (isAmbushing || isDragging) return;
     setIsSleeping(false);
 
-    // State 3: Click 1 & Click 2 Signature Moves
+    // Clicks 1 & 2: Banner-contained Fourth-Wall Attack
     if (clickCount < 2) {
       const nextCount = clickCount + 1;
       setClickCount(nextCount);
-      attackCounterRef.current += 1;
-      const fxId = attackCounterRef.current;
+      setActiveAttack("fourthwall");
+
+      const originX = clamped.centerPx;
+      const originY = bannerH - charSize * 0.52 + clamped.y;
 
       if (activeWarrior === "berserker") {
-        setActiveAttack("cleave");
-        setAttackFx({ id: fxId, kind: "cleave" });
-        emitMotionEvent("warrior-attack-berserker", { count: nextCount });
-        scheduleTimer(() => onBoxBounce("cleave"), 70);
-        scheduleTimer(() => setActiveAttack(null), 320);
-        scheduleTimer(
-          () => setAttackFx((cur) => (cur?.id === fxId ? null : cur)),
-          480
-        );
-        return;
-      }
-
-      // Gunslinger Click 1: Revolver Fan (3 rapid shots 110ms apart)
-      if (nextCount === 1) {
-        setActiveAttack("revolver");
-        setAttackFx({ id: fxId, kind: "revolver" });
-        emitMotionEvent("warrior-attack-revolver", { count: 1 });
+        emitMotionEvent("warrior-fourthwall-slash", { count: nextCount });
+        onFourthWallAttack("slash", originX, originY);
+      } else {
+        emitMotionEvent("warrior-fourthwall-shot", { count: nextCount });
         setShotFlashIdx(1);
-        scheduleTimer(() => setShotFlashIdx(0), 65);
-        scheduleTimer(() => setShotFlashIdx(2), 110);
-        scheduleTimer(() => setShotFlashIdx(0), 175);
-        scheduleTimer(() => setShotFlashIdx(3), 220);
-        scheduleTimer(() => setShotFlashIdx(0), 285);
-        scheduleTimer(() => setActiveAttack(null), 340);
-        scheduleTimer(
-          () => setAttackFx((cur) => (cur?.id === fxId ? null : cur)),
-          540
-        );
-        return;
+        scheduleTimer(() => setShotFlashIdx(0), 90);
+        onFourthWallAttack("shot", originX, originY);
       }
 
-      // Gunslinger Click 2: Double-Barrel Shotgun Blast
-      setActiveAttack("shotgun");
-      setAttackFx({ id: fxId, kind: "shotgun" });
-      emitMotionEvent("warrior-attack-shotgun", { count: 2 });
-      onBoxBounce("shotgun");
-      scheduleTimer(() => setActiveAttack(null), 360);
-      scheduleTimer(
-        () => setAttackFx((cur) => (cur?.id === fxId ? null : cur)),
-        520
-      );
+      scheduleTimer(() => setActiveAttack(null), 520);
       return;
     }
 
-    // State 4: Click 3 Tag-Out Swap between 1/2 and 2/2 (~460ms lock)
-    isTransitioningRef.current = true;
+    // Click 3: Dramatic 1.35s Ambush Elimination Swap
     const nextWarrior: WarriorId =
       activeWarrior === "berserker" ? "gunslinger" : "berserker";
-
-    emitMotionEvent("warrior-swap", {
-      label: `${activeWarrior}->${nextWarrior}`,
-    });
+    setClickCount(0);
     setActiveAttack(null);
     setShotFlashIdx(0);
-    setAttackFx(null);
-    setTransition({ from: activeWarrior, to: nextWarrior, phase: "exit" });
-
-    scheduleTimer(() => {
-      onWarriorChange(nextWarrior);
-      setClickCount(0);
-      setTransition({ from: activeWarrior, to: nextWarrior, phase: "enter" });
-      if (nextWarrior === "berserker") {
-        onBoxBounce("land");
-      }
-    }, 210);
-
-    scheduleTimer(() => {
-      setTransition(null);
-      isTransitioningRef.current = false;
-    }, 460);
+    onStartAmbushSwap(activeWarrior, nextWarrior, clamped.xPct);
   };
+
+  // Determine facing direction: cursor X > ambush > banner action > character default
+  const defaultFacing: WarriorFacing =
+    activeWarrior === "berserker" ? "left" : "right";
+
+  const resolvedFacing: WarriorFacing =
+    bannerAction && activeAttack
+      ? bannerAction.facing
+      : cursorPos && !isDragging && !isAmbushing
+        ? cursorPos.x >= clamped.centerPx
+          ? "right"
+          : "left"
+        : defaultFacing;
+
+  // Compute local aim angle toward cursor (in canonical right-facing sprite coords)
+  const shoulderX = clamped.centerPx;
+  const shoulderY = bannerH - charSize * 0.46 + clamped.y;
+  const isCursorAiming =
+    Boolean(cursorPos) &&
+    !isHovered &&
+    !isDragging &&
+    !isDropping &&
+    !isAmbushing &&
+    !activeAttack;
+
+  let aimAngleDeg = 0;
+  if (cursorPos && isCursorAiming) {
+    const dxAbs = Math.max(14, Math.abs(cursorPos.x - shoulderX));
+    const dy = cursorPos.y - shoulderY;
+    aimAngleDeg = (Math.atan2(dy, dxAbs) * 180) / Math.PI;
+  }
+
+  // Ambush state overrides for outgoing victim (phase 1..3) and incoming winner (phase 4)
+  const isOutgoingVictim =
+    ambushState && ambushState.from === activeWarrior && ambushState.phase <= 3;
+  const isVictimEliminated =
+    ambushState && ambushState.from === activeWarrior && ambushState.phase >= 3;
+  const isIncomingWinner =
+    ambushState && ambushState.to === activeWarrior && ambushState.phase === 4;
 
   const meta = WARRIOR_META[activeWarrior];
   const isBerserker = activeWarrior === "berserker";
   const isSleepingActive =
-    isSleeping && !isHovered && !activeAttack && !transition;
+    isSleeping &&
+    !isHovered &&
+    !isCursorAiming &&
+    !activeAttack &&
+    !isDragging &&
+    !isAmbushing;
 
-  const stance: WarriorStance = activeAttack
-    ? activeAttack
-    : isSleepingActive
-      ? "sleep"
-      : isHovered
+  const stance: WarriorStance = isDragging || isDropping
+    ? "drag"
+    : activeAttack
+      ? activeAttack
+      : isIncomingWinner && activeWarrior === "gunslinger"
         ? "hover"
-        : "idle";
-
-  const getSwapAnimation = () => {
-    if (reducedMotion) {
-      return { x: 0, y: 0, scale: 1, scaleX: 1, opacity: 1 };
-    }
-    if (transition?.phase === "exit") {
-      if (transition.from === "berserker") {
-        return { x: 0, y: 6, scale: 0.78, scaleX: 1, opacity: 0 };
-      }
-      return { x: 0, y: -4, scale: 0.82, scaleX: 1, opacity: 0 };
-    }
-    if (activeAttack === "cleave") {
-      return { x: 3, y: [0, -8, 0], scale: 1, scaleX: 1, opacity: 1 };
-    }
-    if (activeAttack === "shotgun") {
-      return { x: [0, -3, 0], y: 0, scale: 1, scaleX: 1, opacity: 1 };
-    }
-    return { x: 0, y: 0, scale: 1, scaleX: 1, opacity: 1 };
-  };
-
-  const getEnterInitial = () => {
-    if (reducedMotion || !transition || transition.phase !== "enter") {
-      return false;
-    }
-    if (transition.to === "berserker") {
-      return { x: 0, y: -26, scale: 0.92, scaleX: 1, opacity: 0 };
-    }
-    return { x: 0, y: -18, scale: 0.9, scaleX: 1.12, opacity: 0 };
-  };
+        : isSleepingActive
+          ? "sleep"
+          : isHovered
+            ? "hover"
+            : isCursorAiming
+              ? "aim"
+              : "idle";
 
   const buttonAriaLabel = `${meta.label.toLowerCase()} warrior buddy (${meta.indexLabel}) — ${
     clickCount === 0
-      ? "click for signature move, 3 clicks to swap"
+      ? "drag to move, click for fourth-wall strike, 3 clicks for ambush swap"
       : clickCount === 1
-        ? "2 more clicks to swap"
-        : "click to tag out to next character"
+        ? "click again for fourth-wall strike, 2 more to ambush swap"
+        : "click to trigger ambush swap"
   }`;
 
+  const getMotionAnimate = () => {
+    if (reducedMotion) {
+      return { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1, opacity: 1 };
+    }
+    if (isVictimEliminated) {
+      const knockDir = ambushState?.facingToTarget === "right" ? 18 : -18;
+      return {
+        x: knockDir,
+        y: -10,
+        scale: 0.72,
+        scaleX: 1,
+        scaleY: 1,
+        opacity: 0,
+      };
+    }
+    if (activeAttack === "fourthwall") {
+      return {
+        x: 0,
+        y: -6,
+        scale: isBerserker ? 1.38 : 1.3,
+        scaleX: 1,
+        scaleY: 1,
+        opacity: 1,
+      };
+    }
+    if (activeAttack === "cleave") {
+      const lungeDir = resolvedFacing === "right" ? 8 : -8;
+      return {
+        x: lungeDir,
+        y: [0, -8, 0],
+        scale: 1,
+        scaleX: 1,
+        scaleY: 1,
+        opacity: 1,
+      };
+    }
+    if (activeAttack === "revolver") {
+      const kickDir = resolvedFacing === "right" ? -4 : 4;
+      return { x: [0, kickDir, 0], y: 0, scale: 1, scaleX: 1, scaleY: 1, opacity: 1 };
+    }
+    if (landingBounce) {
+      return {
+        x: 0,
+        y: 0,
+        scale: 1,
+        scaleX: [1.15, 0.95, 1],
+        scaleY: [0.84, 1.05, 1],
+        opacity: 1,
+      };
+    }
+    return { x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1, opacity: 1 };
+  };
+
+  // Position smoothly transitions on floor dashes/swaps, instant while actively dragging
+  const positionStyle = {
+    left: `${clamped.leftPx}px`,
+    bottom: `${-clamped.y}px`,
+    width: `${charSize}px`,
+    height: `${charSize}px`,
+    transition:
+      isDragging || reducedMotion
+        ? "none"
+        : isDropping
+          ? `bottom ${dropDurationMs}ms cubic-bezier(0.55, 0.06, 0.68, 0.19), left 260ms ease-out`
+          : "left 340ms cubic-bezier(0.22, 1, 0.36, 1), bottom 220ms ease-out",
+  };
+
   return (
-    <>
-      {/* Berserker Colossal Cleave: crimson-and-steel crescent slash arc + 7 sparks */}
+    <div
+      style={positionStyle}
+      className="absolute z-20 select-none"
+      data-warrior-container="true"
+    >
+      {/* Ejecting brass shell casings on empty-banner Gunslinger shots */}
       <AnimatePresence>
-        {attackFx?.kind === "cleave" && !reducedMotion ? (
+        {shellBurstId !== null && !reducedMotion ? (
           <span
-            key={`cleave-fx-${attackFx.id}`}
+            key={`shell-fx-${shellBurstId}`}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-40 overflow-visible"
+            className="pointer-events-none absolute left-1/2 top-[44%] z-30 overflow-visible"
           >
-            <motion.svg
-              viewBox="0 0 280 56"
-              preserveAspectRatio="none"
-              className="absolute -inset-x-4 -inset-y-2 w-[calc(100%+32px)] h-[calc(100%+16px)] overflow-visible"
-            >
-              <motion.path
-                d="M 8 48 Q 142 2 272 16"
-                fill="none"
-                stroke="#DC2626"
-                strokeWidth="7"
-                strokeLinecap="round"
-                initial={{ pathLength: 0, opacity: 0.95 }}
-                animate={{ pathLength: 1, opacity: 0 }}
-                transition={{ duration: 0.28, ease: "easeOut" }}
-                style={{ filter: "drop-shadow(0 0 8px rgba(239,68,68,0.9))" }}
-              />
-              <motion.path
-                d="M 12 45 Q 142 6 268 17"
-                fill="none"
-                stroke="#E2E8F0"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                initial={{ pathLength: 0, opacity: 1 }}
-                animate={{ pathLength: 1, opacity: 0 }}
-                transition={{ duration: 0.22, ease: "easeOut" }}
-              />
-            </motion.svg>
-
-            {CLEAVE_SPARKS.map((spark, idx) => (
+            {SHELL_CASINGS.slice(0, 1).map((idx) => (
               <motion.span
                 key={idx}
-                initial={{ opacity: 1, scale: 1, x: 0, y: 0 }}
-                animate={{ opacity: 0, scale: 0.4, x: spark.dx, y: spark.dy }}
-                transition={{ duration: 0.34, delay: idx * 0.018, ease: "easeOut" }}
-                style={{
-                  left: spark.x,
-                  top: spark.y,
-                  backgroundColor: spark.color,
-                }}
-                className="absolute w-[3px] h-[3px]"
-              />
-            ))}
-          </span>
-        ) : null}
-      </AnimatePresence>
-
-      {/* Gunslinger Click 1 — Revolver Fan: 3 brass shell casings bouncing off box border */}
-      <AnimatePresence>
-        {attackFx?.kind === "revolver" && !reducedMotion ? (
-          <span
-            key={`revolver-fx-${attackFx.id}`}
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-[24px] sm:-top-[28px] right-[35px] sm:right-[38px] z-40 overflow-visible"
-          >
-            {[0, 1, 2].map((idx) => (
-              <motion.span
-                key={idx}
-                initial={{ x: 14, y: -16, rotate: 0, opacity: 1 }}
+                initial={{ x: 0, y: 0, rotate: 0, opacity: 1 }}
                 animate={{
-                  x: [14, 24 + idx * 8, 32 + idx * 10, 38 + idx * 12],
-                  y: [-16, -32 - idx * 3, 17, 9],
-                  rotate: [0, 160, 310, 460],
-                  opacity: [1, 1, 0.95, 0],
+                  x: resolvedFacing === "right" ? -26 : 26,
+                  y: [0, -24, 34],
+                  rotate: [0, 190, 390],
+                  opacity: [1, 1, 0],
                 }}
-                transition={{
-                  duration: 0.36,
-                  delay: idx * 0.11,
-                  times: [0, 0.35, 0.72, 1],
-                  ease: "easeOut",
-                }}
-                className="absolute w-[3px] h-[2px] bg-amber-400 shadow-[0_0_5px_rgba(245,158,11,0.8)]"
+                transition={{ duration: 0.42, ease: "easeOut" }}
+                className="absolute w-[4px] h-[2.5px] bg-amber-400 shadow-[0_0_6px_rgba(245,158,11,0.85)]"
               />
             ))}
           </span>
         ) : null}
       </AnimatePresence>
 
-      {/* Gunslinger Click 2 — Double-Barrel Shotgun Blast: wide flare + billowing smoke rings */}
-      <AnimatePresence>
-        {attackFx?.kind === "shotgun" && !reducedMotion ? (
-          <span
-            key={`shotgun-fx-${attackFx.id}`}
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-[40px] sm:-top-[46px] right-0 sm:-right-1 z-40 overflow-visible"
-          >
-            <motion.span
-              initial={{ scaleX: 0.2, scaleY: 0.6, opacity: 1 }}
-              animate={{ scaleX: 1.5, scaleY: 1.25, opacity: 0 }}
-              transition={{ duration: 0.24, ease: "easeOut" }}
-              style={{ transformOrigin: "left center" }}
-              className="block w-12 h-5 rounded-r-full bg-gradient-to-r from-amber-200 via-amber-500/85 to-orange-600/0 blur-[0.5px]"
-            />
-            {SHOTGUN_SMOKE.map((puff, idx) => (
-              <motion.span
-                key={idx}
-                initial={{ opacity: 0.9, scale: 0.6, x: 4, y: -10 }}
-                animate={{
-                  opacity: 0,
-                  scale: 1.8,
-                  x: puff.dx,
-                  y: -10 + puff.dy,
-                }}
-                transition={{ duration: 0.44, delay: idx * 0.03, ease: "easeOut" }}
-                style={{
-                  width: puff.size,
-                  height: puff.size,
-                  backgroundColor: puff.color,
-                }}
-                className="absolute rounded-full"
-              />
-            ))}
-          </span>
-        ) : null}
-      </AnimatePresence>
-
-      {/* Perched Pixel Character Button */}
-      <motion.button
+      {/* Interactive Pixel Character Button */}
+      <button
+        ref={buttonRef}
         type="button"
         data-warrior-buddy="true"
         data-warrior-active={activeWarrior}
         data-warrior-clicks={clickCount}
         data-warrior-stance={stance}
+        data-warrior-dragging={isDragging ? "true" : "false"}
+        data-warrior-facing={resolvedFacing}
         aria-label={buttonAriaLabel}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onFocus={handleMouseEnter}
         onBlur={handleMouseLeave}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishPointerDrag}
+        onPointerCancel={finishPointerDrag}
         onClick={handleClick}
-        initial={
-          animateSpawnDrop && !reducedMotion
-            ? { opacity: 0, y: -26, scale: 0.68 }
-            : false
-        }
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={
-          animateSpawnDrop && !reducedMotion
-            ? { type: "spring", stiffness: 450, damping: 20 }
-            : { duration: 0.15 }
-        }
-        className="absolute -top-[68px] sm:-top-[82px] right-0 sm:-right-1 origin-bottom-right z-30 cursor-pointer select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/70 rounded"
+        style={{ touchAction: "none" }}
+        className={`relative block w-full h-full origin-bottom select-none focus:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/70 rounded ${
+          isDragging
+            ? "cursor-grabbing"
+            : isAmbushing
+              ? "cursor-default pointer-events-none"
+              : "cursor-grab"
+        }`}
       >
-        <span className="relative block">
-          {/* Tag-Out Exit FX: Berserker crimson ember & dark-smoke burst */}
-          {!reducedMotion &&
-          transition?.phase === "exit" &&
-          transition.from === "berserker" ? (
-            <span aria-hidden="true" className="pointer-events-none absolute inset-0">
-              {BERSERKER_EXIT_BURST.map((puff, idx) => (
-                <motion.span
-                  key={idx}
-                  initial={{ opacity: 1, scale: 0.6, x: 36, y: 44 }}
-                  animate={{
-                    opacity: 0,
-                    scale: 1.6,
-                    x: 36 + puff.dx,
-                    y: 44 + puff.dy,
-                  }}
-                  transition={{ duration: 0.21, ease: "easeOut" }}
-                  style={{
-                    width: puff.size,
-                    height: puff.size,
-                    backgroundColor: puff.color,
-                  }}
-                  className="absolute rounded-[1px]"
-                />
-              ))}
-              <motion.span
-                initial={{ opacity: 0.95, scaleX: 0.4 }}
-                animate={{ opacity: 0, scaleX: 1.7 }}
-                transition={{ duration: 0.2 }}
-                className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-12 h-1 bg-red-500 shadow-[0_0_10px_#EF4444]"
-              />
-            </span>
-          ) : null}
-
-          {/* Tag-Out Exit FX: Gunslinger flash-pellet dust & amber ember cloud */}
-          {!reducedMotion &&
-          transition?.phase === "exit" &&
-          transition.from === "gunslinger" ? (
-            <span aria-hidden="true" className="pointer-events-none absolute inset-0">
-              {GUNSLINGER_EXIT_CLOUD.map((puff, idx) => (
-                <motion.span
-                  key={idx}
-                  initial={{ opacity: 0.95, scale: 0.6, x: 36, y: 50 }}
-                  animate={{
-                    opacity: 0,
-                    scale: 1.65,
-                    x: 36 + puff.dx,
-                    y: 50 + puff.dy,
-                  }}
-                  transition={{ duration: 0.21, ease: "easeOut" }}
-                  style={{
-                    width: puff.size,
-                    height: puff.size,
-                    backgroundColor: puff.color,
-                  }}
-                  className="absolute rounded-full"
-                />
-              ))}
-            </span>
-          ) : null}
-
-          {/* Berserker Entry Ground-Slam Shockwave */}
-          {!reducedMotion &&
-          transition?.phase === "enter" &&
-          transition.to === "berserker" ? (
-            <motion.span
-              aria-hidden="true"
-              initial={{ opacity: 0.95, scaleX: 0.35, scaleY: 0.5 }}
-              animate={{ opacity: 0, scaleX: 1.6, scaleY: 1 }}
-              transition={{ duration: 0.25, ease: "easeOut" }}
-              className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 w-14 h-3 rounded-full border border-red-500 shadow-[0_0_10px_rgba(239,68,68,0.85)]"
-            />
-          ) : null}
-
-          {/* Tiny sleepy z pixel when Hit naps */}
+        <span className="relative block w-full h-full">
+          {/* Sleepy pixel z */}
           {isSleepingActive ? (
             <motion.span
               aria-hidden="true"
               animate={
                 reducedMotion
                   ? { opacity: 0.7 }
-                  : { y: [0, -5, 0], opacity: [0.35, 0.9, 0.35] }
+                  : { y: [0, -6, 0], opacity: [0.35, 0.9, 0.35] }
               }
               transition={{ duration: 2.3, repeat: Infinity, ease: "easeInOut" }}
-              className={`pointer-events-none absolute top-1 right-2 font-mono text-[9px] leading-none ${
-                isBerserker ? "text-red-400" : "text-amber-300"
-              }`}
+              className={`pointer-events-none absolute top-2 sm:top-3 font-mono text-[10px] leading-none ${
+                resolvedFacing === "left"
+                  ? "left-5 sm:left-7"
+                  : "right-5 sm:right-7"
+              } ${isBerserker ? "text-red-400" : "text-amber-300"}`}
             >
               z
             </motion.span>
           ) : null}
 
-          {/* Active Multi-Layer Sprite */}
           <motion.span
-            key={`${activeWarrior}-${transition?.phase ?? "steady"}`}
-            initial={getEnterInitial()}
-            animate={getSwapAnimation()}
+            key={`${activeWarrior}-${ambushState?.phase === 4 ? "winner" : "steady"}`}
+            animate={getMotionAnimate()}
             transition={{
-              duration: activeAttack === "cleave" ? 0.28 : transition ? 0.21 : 0.14,
+              duration:
+                activeAttack === "fourthwall"
+                  ? 0.22
+                  : isVictimEliminated
+                    ? 0.34
+                    : landingBounce
+                      ? 0.22
+                      : 0.16,
               ease: [0.22, 1, 0.36, 1],
             }}
-            className="block origin-bottom-right"
+            className="block origin-bottom w-full h-full"
           >
             <WarriorSprite
               warrior={activeWarrior}
               stance={stance}
+              facing={resolvedFacing}
+              aimAngleDeg={aimAngleDeg}
+              isHitFlash={Boolean(
+                isOutgoingVictim && ambushState && ambushState.phase >= 2
+              )}
               idleFrame={idleFrame}
               glintStep={glintStep}
               dripStep={dripStep}
               smokePhase={smokePhase}
               shotFlashIdx={shotFlashIdx}
               reducedMotion={reducedMotion}
-              className="w-[70px] h-[70px] sm:w-[84px] sm:h-[84px]"
+              className="w-[96px] h-[96px] sm:w-[132px] sm:h-[132px]"
             />
           </motion.span>
         </span>
-      </motion.button>
+      </button>
 
-      {/* Discoverable Swap Hint Tag beside character (above character on narrow mobile) */}
-      <span
-        aria-hidden="true"
-        data-warrior-hint="true"
-        className={`pointer-events-none select-none absolute -top-[82px] right-0 sm:-top-[21px] sm:right-auto sm:left-[calc(100%+10px)] z-30 inline-flex items-center gap-1.5 text-[9.5px] sm:text-[10px] font-mono px-1.5 py-0.5 rounded border whitespace-nowrap leading-none transition-colors duration-200 ${
-          clickCount === 2
-            ? isBerserker
-              ? "bg-[#1C0A0C]/95 border-red-500/70 text-red-300 shadow-[0_0_12px_rgba(239,68,68,0.22)]"
-              : "bg-[#1A1308]/95 border-amber-500/70 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.22)]"
-            : "bg-[#101014]/95 border-white/15 text-zinc-400"
-        }`}
-      >
-        {clickCount === 0 ? (
-          <>
-            <span>
-              {meta.label} · {meta.indexLabel}
-            </span>
-            <span className="inline-flex items-center gap-[3px]">
-              {[1, 2].map((idx) => {
-                const filled = idx === meta.indexNum;
-                return (
-                  <span
-                    key={idx}
-                    className={`w-[4px] h-[4px] rounded-full ${
-                      filled
-                        ? isBerserker
-                          ? "bg-red-500"
-                          : "bg-amber-400"
-                        : "border border-zinc-500"
-                    }`}
-                  />
-                );
-              })}
-            </span>
-            {isHovered ? (
-              <span className="hidden sm:inline text-zinc-300">
-                <span className="text-zinc-600 mr-1">·</span>
-                click ×3 to swap
+      {/* Discoverable Swap / Interaction Hint Tag cleanly above character */}
+      {!isDragging && !isAmbushing ? (
+        <span
+          aria-hidden="true"
+          data-warrior-hint="true"
+          className={`pointer-events-none select-none absolute -top-5 sm:-top-4 z-30 inline-flex items-center gap-1.5 text-[9.5px] sm:text-[10px] font-mono px-1.5 py-0.5 rounded border whitespace-nowrap leading-none transition-colors duration-200 ${
+            clamped.xPct > 55 ? "right-0" : "left-0"
+          } ${
+            clickCount === 2
+              ? isBerserker
+                ? "bg-[#1C0A0C]/95 border-red-500/70 text-red-300 shadow-[0_0_12px_rgba(239,68,68,0.22)]"
+                : "bg-[#1A1308]/95 border-amber-500/70 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.22)]"
+              : "bg-[#101014]/95 border-white/15 text-zinc-400"
+          }`}
+        >
+          {clickCount === 0 ? (
+            <>
+              <span>
+                {meta.label} · {meta.indexLabel}
               </span>
-            ) : null}
-          </>
-        ) : clickCount === 1 ? (
-          <span className={reducedMotion ? "" : "animate-pulse"}>
-            2 more to swap
-          </span>
-        ) : (
-          <span>click to tag out →</span>
-        )}
-      </span>
-    </>
+              <span className="inline-flex items-center gap-[3px]">
+                {[1, 2].map((idx) => {
+                  const filled = idx === meta.indexNum;
+                  return (
+                    <span
+                      key={idx}
+                      className={`w-[4px] h-[4px] rounded-full ${
+                        filled
+                          ? isBerserker
+                            ? "bg-red-500"
+                            : "bg-amber-400"
+                          : "border border-zinc-500"
+                      }`}
+                    />
+                  );
+                })}
+              </span>
+              {isHovered ? (
+                <span className="hidden sm:inline text-zinc-300">
+                  <span className="text-zinc-600 mr-1">·</span>
+                  drag or click ×3
+                </span>
+              ) : null}
+            </>
+          ) : clickCount === 1 ? (
+            <span className={reducedMotion ? "" : "animate-pulse"}>
+              2 more to ambush
+            </span>
+          ) : (
+            <span>click to ambush →</span>
+          )}
+        </span>
+      ) : null}
+    </div>
   );
 }

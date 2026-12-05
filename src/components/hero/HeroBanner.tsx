@@ -1,12 +1,26 @@
 "use client";
 
-import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import type { WarriorId } from "./WarriorSprites";
+import { emitMotionEvent, subscribeMotionEvent } from "@/lib/motionEvents";
+import { WarriorSprite, type WarriorFacing, type WarriorId } from "./WarriorSprites";
+import {
+  clampWarriorFloorPos,
+  getCharSizePx,
+  WarriorBuddy,
+  type AmbushOverlayState,
+  type BannerActionSignal,
+} from "./WarriorBuddy";
 
 interface HeroBannerProps {
   activeWarrior: WarriorId;
+  onWarriorChange: (next: WarriorId) => void;
   reducedMotion: boolean;
 }
 
@@ -46,6 +60,45 @@ interface SmokeWisp {
   size: number;
   curlPhase: number;
   warm: boolean;
+}
+
+interface CanvasProjectile {
+  kind: "bullet" | "slash";
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  ageMs: number;
+  maxAgeMs: number;
+  impacted: boolean;
+}
+
+interface CanvasSpark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  ageMs: number;
+  maxAgeMs: number;
+  size: number;
+  color: string;
+  gravity: number;
+}
+
+interface CanvasDecal {
+  kind: "bullet" | "slash";
+  x: number;
+  y: number;
+  angle: number;
+  ageMs: number;
+  maxAgeMs: number;
+}
+
+interface FourthWallState {
+  id: number;
+  kind: "slash" | "shot";
+  originX: number;
+  originY: number;
 }
 
 const BERSERKER_PALETTE = ["#FF1E27", "#DC2626", "#FCA5A5"] as const;
@@ -88,7 +141,6 @@ function projectBannerPoint(
   const rawX = offsetX + imgX * drawnW;
   const rawY = offsetY + imgY * drawnH;
 
-  // Match CSS scale-[1.03] with origin-top-left (Berserker) or origin-top-right (Gunslinger)
   const originX = isBerserker ? 0 : width;
   const scaleFactor = 1.03;
 
@@ -133,8 +185,8 @@ function createBloodDrops(width: number, height: number): BloodDrop[] {
       anchorIdx: idx,
       state: "swelling",
       timer: -(idx * 48 + Math.random() * 35),
-      swellDuration: 48, // ~0.8s at 60fps
-      cooldown: 132 + Math.floor(Math.random() * 96), // staggered 2.2s - 3.8s cycle
+      swellDuration: 48,
+      cooldown: 132 + Math.floor(Math.random() * 96),
       x: pt.x,
       y: pt.y,
       vy: 0,
@@ -143,12 +195,38 @@ function createBloodDrops(width: number, height: number): BloodDrop[] {
   });
 }
 
-export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
+export function HeroBanner({
+  activeWarrior,
+  onWarriorChange,
+  reducedMotion,
+}: HeroBannerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const activeWarriorRef = useRef<WarriorId>(activeWarrior);
   const prevWarriorRef = useRef<WarriorId>(activeWarrior);
 
+  const [bannerSize, setBannerSize] = useState({ width: 690, height: 208 });
+  const [warriorXPct, setWarriorXPct] = useState<number>(
+    activeWarrior === "berserker" ? 78 : 30
+  );
+  const [warriorY, setWarriorY] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [isDropping, setIsDropping] = useState(false);
+  const [dropDurationMs, setDropDurationMs] = useState(220);
+  const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(
+    null
+  );
+  const [bannerAction, setBannerAction] = useState<BannerActionSignal | null>(
+    null
+  );
+  const [fourthWall, setFourthWall] = useState<FourthWallState | null>(null);
+  const [bannerShake, setBannerShake] = useState<{
+    key: number;
+    amp: number;
+  } | null>(null);
+  const [ambushState, setAmbushState] = useState<AmbushOverlayState | null>(
+    null
+  );
   const [flashState, setFlashState] = useState<{
     key: number;
     warrior: WarriorId;
@@ -157,10 +235,99 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
   const motesRef = useRef<DustMote[]>([]);
   const dropsRef = useRef<BloodDrop[]>([]);
   const smokesRef = useRef<SmokeWisp[]>([]);
+  const projectilesRef = useRef<CanvasProjectile[]>([]);
+  const sparksRef = useRef<CanvasSpark[]>([]);
+  const decalsRef = useRef<CanvasDecal[]>([]);
+  const pendingShockwavesRef = useRef<
+    Array<{ x: number; y: number; radius: number; strength: number }>
+  >([]);
+  const shockwaveRingsRef = useRef<
+    Array<{
+      x: number;
+      y: number;
+      maxRadius: number;
+      age: number;
+      maxAge: number;
+      color: string;
+    }>
+  >([]);
+
   const pointerRef = useRef({ x: -999, y: -999, active: false });
   const sizeRef = useRef({ width: 0, height: 0, dpr: 1 });
   const isVisibleRef = useRef(true);
   const flashKeyRef = useRef(0);
+  const actionCounterRef = useRef(0);
+  const fourthWallCounterRef = useRef(0);
+  const shakeCounterRef = useRef(0);
+
+  const warriorPosRef = useRef({ xPct: 78, y: 0 });
+  const isDraggingRef = useRef(false);
+  const ambushRef = useRef<AmbushOverlayState | null>(null);
+  const timersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+
+  const scheduleTimer = useCallback((fn: () => void, ms: number) => {
+    const id = setTimeout(fn, ms);
+    timersRef.current.push(id);
+    return id;
+  }, []);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const id of timers) clearTimeout(id);
+    };
+  }, []);
+
+  useEffect(() => {
+    warriorPosRef.current = { xPct: warriorXPct, y: warriorY };
+  }, [warriorXPct, warriorY]);
+
+  useEffect(() => {
+    isDraggingRef.current = isDragging;
+  }, [isDragging]);
+
+  useEffect(() => {
+    ambushRef.current = ambushState;
+  }, [ambushState]);
+
+  const pushShockwave = useCallback(
+    (x: number, y: number, radius: number, strength: number, color?: string) => {
+      if (reducedMotion) return;
+      pendingShockwavesRef.current.push({ x, y, radius, strength });
+      shockwaveRingsRef.current.push({
+        x,
+        y,
+        maxRadius: radius * 0.48,
+        age: 0,
+        maxAge: 18,
+        color:
+          color ??
+          (activeWarriorRef.current === "berserker" ? "#EF4444" : "#F59E0B"),
+      });
+    },
+    [reducedMotion]
+  );
+
+  const spawnSparks = useCallback(
+    (x: number, y: number, count: number, palette: readonly string[], speed = 5.5) => {
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
+        const mag = speed * (0.45 + Math.random() * 0.85);
+        sparksRef.current.push({
+          x,
+          y,
+          vx: Math.cos(angle) * mag,
+          vy: Math.sin(angle) * mag - 0.6,
+          ageMs: 0,
+          maxAgeMs: 260 + Math.random() * 260,
+          size: 2 + Math.round(Math.random() * 1.5),
+          color: palette[i % palette.length],
+          gravity: 0.14,
+        });
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     activeWarriorRef.current = activeWarrior;
@@ -190,10 +357,8 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
     }
   }, [activeWarrior]);
 
-  // Pointer tracking across banner (window listener avoids HUD/avatar dead zones)
+  // Pointer tracking across banner (window listener avoids dead zones)
   useEffect(() => {
-    if (reducedMotion) return;
-
     const handlePointerMove = (event: PointerEvent) => {
       const container = containerRef.current;
       if (!container) return;
@@ -203,13 +368,18 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
 
       if (x >= 0 && x <= rect.width && y >= 0 && y <= rect.height) {
         pointerRef.current = { x, y, active: true };
+        setCursorPos({ x, y });
       } else if (pointerRef.current.active) {
         pointerRef.current.active = false;
+        setCursorPos(null);
       }
     };
 
     const handlePointerLeaveWindow = () => {
-      pointerRef.current.active = false;
+      if (pointerRef.current.active) {
+        pointerRef.current.active = false;
+        setCursorPos(null);
+      }
     };
 
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
@@ -219,9 +389,9 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("blur", handlePointerLeaveWindow);
     };
-  }, [reducedMotion]);
+  }, []);
 
-  // DPR-scaled 60fps HTML5 canvas particle & ambient character FX simulation
+  // DPR-scaled 60fps HTML5 canvas particle, sightline, projectile & decal simulation
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
@@ -236,6 +406,10 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
       const dpr = Math.min(2, window.devicePixelRatio || 1);
 
       sizeRef.current = { width, height, dpr };
+      setBannerSize((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height }
+      );
+
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -265,6 +439,23 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
     );
     io.observe(container);
 
+    const unsubscribeShockwave = subscribeMotionEvent((type, payload) => {
+      if (
+        type !== "warrior-shockwave" ||
+        reducedMotion ||
+        typeof payload?.x !== "number" ||
+        typeof payload?.y !== "number"
+      ) {
+        return;
+      }
+      pushShockwave(
+        payload.x,
+        payload.y,
+        payload.radius ?? 170,
+        payload.strength ?? 7.5
+      );
+    });
+
     const drawStaticReduced = () => {
       const { width, height } = sizeRef.current;
       ctx.clearRect(0, 0, width, height);
@@ -280,6 +471,7 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
     if (reducedMotion) {
       drawStaticReduced();
       return () => {
+        unsubscribeShockwave();
         resizeObserver.disconnect();
         io.disconnect();
       };
@@ -302,8 +494,28 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
       const step = dtMs / 16.667;
       const warrior = activeWarriorRef.current;
       const pointer = pointerRef.current;
+      const charSize = getCharSizePx(width);
 
       ctx.clearRect(0, 0, width, height);
+
+      // Apply pending radial shockwave bursts to nearby dust motes
+      if (pendingShockwavesRef.current.length > 0) {
+        for (const sw of pendingShockwavesRef.current) {
+          const rSq = sw.radius * sw.radius;
+          for (const m of motesRef.current) {
+            const dx = m.x - sw.x;
+            const dy = m.y - sw.y;
+            const distSq = dx * dx + dy * dy;
+            if (distSq < rSq) {
+              const dist = Math.max(4, Math.sqrt(distSq));
+              const falloff = 1 - dist / sw.radius;
+              m.vx += (dx / dist) * sw.strength * falloff;
+              m.vy += (dy / dist) * sw.strength * falloff - 0.55 * falloff;
+            }
+          }
+        }
+        pendingShockwavesRef.current.length = 0;
+      }
 
       // A. Cursor-reactive rising dust / embers
       const damp = Math.pow(0.92, step);
@@ -349,7 +561,7 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
         ctx.fillRect(Math.round(m.x), Math.round(m.y), sz, sz);
       }
 
-      // B1. Berserker Mode: dripping blood drops from lower greatsword edge
+      // B1. Berserker Mode: dripping blood drops
       if (warrior === "berserker") {
         for (const drop of dropsRef.current) {
           drop.timer += step;
@@ -399,7 +611,7 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
         }
       }
 
-      // B2. Gunslinger Mode: thin barrel-heat smoke wisps from left-aimed revolver barrel tip
+      // B2. Gunslinger Mode: barrel-heat smoke wisps
       if (warrior === "gunslinger") {
         const barrel = projectBannerPoint(
           REVOLVER_BARREL_ANCHOR[0],
@@ -409,7 +621,6 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
           "gunslinger"
         );
 
-        // Subtle warm barrel-heat glow pulse right at revolver muzzle tip
         const heatAlpha = 0.2 + 0.12 * Math.sin(now * 0.005);
         ctx.globalAlpha = heatAlpha;
         ctx.fillStyle = "#EA580C";
@@ -424,7 +635,7 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
             vx: -0.07 - Math.random() * 0.08,
             vy: -(0.28 + Math.random() * 0.22),
             age: 0,
-            maxAge: 130 + Math.random() * 35, // ~2.4s lifespan at 60fps
+            maxAge: 130 + Math.random() * 35,
             size: 1.1 + Math.random() * 0.9,
             curlPhase: Math.random() * Math.PI * 2,
             warm: Math.random() < 0.4,
@@ -465,6 +676,271 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
         }
       }
 
+      // C. Persistent fading bullet/slash decals (3.5s fade)
+      for (let i = decalsRef.current.length - 1; i >= 0; i--) {
+        const decal = decalsRef.current[i];
+        decal.ageMs += dtMs;
+        if (decal.ageMs >= decal.maxAgeMs) {
+          decalsRef.current.splice(i, 1);
+          continue;
+        }
+        const life = 1 - decal.ageMs / decal.maxAgeMs;
+        ctx.save();
+        ctx.translate(decal.x, decal.y);
+        if (decal.kind === "bullet") {
+          ctx.globalAlpha = life * 0.85;
+          ctx.fillStyle = "#09090B";
+          ctx.beginPath();
+          ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.globalAlpha = life * 0.72;
+          ctx.strokeStyle = "#F59E0B";
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+          ctx.stroke();
+
+          for (let r = 0; r < 5; r++) {
+            const a = decal.angle + (r * Math.PI * 2) / 5;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(a) * 3, Math.sin(a) * 3);
+            ctx.lineTo(Math.cos(a) * 11, Math.sin(a) * 11);
+            ctx.stroke();
+          }
+        } else {
+          ctx.rotate(decal.angle);
+          ctx.globalAlpha = life * 0.88;
+          ctx.strokeStyle = "#EF4444";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(-26, 0);
+          ctx.lineTo(26, 0);
+          ctx.stroke();
+
+          ctx.globalAlpha = life * 0.75;
+          ctx.strokeStyle = "#E2E8F0";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(-20, -0.5);
+          ctx.lineTo(20, -0.5);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // D. Real-time cursor sightline & reticle (Gunslinger amber laser / Berserker crimson sight)
+      const ambush = ambushRef.current;
+      if (pointer.active && !isDraggingRef.current && !ambush) {
+        const clamped = clampWarriorFloorPos(
+          (warriorPosRef.current.xPct / 100) * width,
+          warriorPosRef.current.y,
+          width,
+          height
+        );
+        const distFromChar = Math.hypot(
+          pointer.x - clamped.centerPx,
+          pointer.y - (height - charSize * 0.5)
+        );
+        if (distFromChar > charSize * 0.35) {
+          const sx =
+            clamped.centerPx +
+            (pointer.x >= clamped.centerPx ? charSize * 0.24 : -charSize * 0.24);
+          const sy = height - charSize * 0.46 + clamped.y;
+
+          ctx.save();
+          if (warrior === "gunslinger") {
+            ctx.globalAlpha = 0.34;
+            ctx.strokeStyle = "#F59E0B";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(pointer.x, pointer.y);
+            ctx.stroke();
+
+            ctx.globalAlpha = 0.85;
+            ctx.fillStyle = "#FEF3C7";
+            ctx.fillRect(Math.round(pointer.x) - 1, Math.round(pointer.y) - 1, 3, 3);
+            ctx.strokeStyle = "#F59E0B";
+            ctx.beginPath();
+            ctx.arc(pointer.x, pointer.y, 6, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            ctx.globalAlpha = 0.28;
+            ctx.strokeStyle = "#EF4444";
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(pointer.x, pointer.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.globalAlpha = 0.78;
+            ctx.fillStyle = "#EF4444";
+            ctx.fillRect(Math.round(pointer.x) - 1, Math.round(pointer.y) - 1, 3, 3);
+          }
+          ctx.restore();
+        }
+      }
+
+      // E. Ambush Phase 1 laser / guillotine shadow telegraph
+      if (ambush && ambush.phase === 1) {
+        const targetX = clampWarriorFloorPos(
+          (ambush.targetXPct / 100) * width,
+          0,
+          width,
+          height
+        ).centerPx;
+        const headY = height - charSize * 0.65;
+        ctx.save();
+        if (ambush.to === "gunslinger") {
+          const startX = (ambush.attackerXPct / 100) * width;
+          ctx.globalAlpha = 0.85;
+          ctx.strokeStyle = "#F59E0B";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(startX, 12);
+          ctx.lineTo(targetX, headY);
+          ctx.stroke();
+
+          ctx.fillStyle = "#FEF3C7";
+          ctx.beginPath();
+          ctx.arc(targetX, headY, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.globalAlpha = 0.45;
+          ctx.fillStyle = "#DC2626";
+          ctx.fillRect(targetX - 2, 0, 4, headY - 8);
+          ctx.globalAlpha = 0.35;
+          ctx.beginPath();
+          ctx.ellipse(targetX, height - 4, 34, 6, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // F. High-velocity bullet tracers & crescent blade waves
+      for (let i = projectilesRef.current.length - 1; i >= 0; i--) {
+        const proj = projectilesRef.current[i];
+        proj.ageMs += dtMs;
+        const t = Math.min(1, proj.ageMs / proj.maxAgeMs);
+
+        const curX = proj.startX + (proj.targetX - proj.startX) * t;
+        const curY = proj.startY + (proj.targetY - proj.startY) * t;
+
+        ctx.save();
+        if (proj.kind === "bullet") {
+          const tailT = Math.max(0, t - 0.35);
+          const tailX = proj.startX + (proj.targetX - proj.startX) * tailT;
+          const tailY = proj.startY + (proj.targetY - proj.startY) * tailT;
+          ctx.globalAlpha = 0.95;
+          ctx.strokeStyle = "#F59E0B";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.moveTo(tailX, tailY);
+          ctx.lineTo(curX, curY);
+          ctx.stroke();
+
+          ctx.fillStyle = "#FEF3C7";
+          ctx.fillRect(Math.round(curX) - 1, Math.round(curY) - 1, 3, 3);
+        } else {
+          const angle = Math.atan2(
+            proj.targetY - proj.startY,
+            proj.targetX - proj.startX
+          );
+          ctx.translate(curX, curY);
+          ctx.rotate(angle);
+          ctx.globalAlpha = 0.95;
+          ctx.strokeStyle = "#EF4444";
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(-8, 0, 22, -0.75, 0.75);
+          ctx.stroke();
+
+          ctx.strokeStyle = "#E2E8F0";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(-7, 0, 22, -0.6, 0.6);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        if (t >= 1 && !proj.impacted) {
+          proj.impacted = true;
+          const angle = Math.atan2(
+            proj.targetY - proj.startY,
+            proj.targetX - proj.startX
+          );
+          if (proj.kind === "bullet") {
+            spawnSparks(proj.targetX, proj.targetY, 14, GUNSLINGER_PALETTE, 5.2);
+            decalsRef.current.push({
+              kind: "bullet",
+              x: proj.targetX,
+              y: proj.targetY,
+              angle: Math.random() * Math.PI,
+              ageMs: 0,
+              maxAgeMs: 3500,
+            });
+            pushShockwave(proj.targetX, proj.targetY, 145, 7.0, "#F59E0B");
+          } else {
+            spawnSparks(
+              proj.targetX,
+              proj.targetY,
+              16,
+              ["#EF4444", "#DC2626", "#E2E8F0"],
+              6.0
+            );
+            decalsRef.current.push({
+              kind: "slash",
+              x: proj.targetX,
+              y: proj.targetY,
+              angle: angle + (Math.random() > 0.5 ? 0.55 : -0.55),
+              ageMs: 0,
+              maxAgeMs: 3500,
+            });
+            pushShockwave(proj.targetX, proj.targetY, 175, 8.5, "#EF4444");
+          }
+          projectilesRef.current.splice(i, 1);
+        }
+      }
+
+      // G. Impact & disintegration sparks
+      for (let i = sparksRef.current.length - 1; i >= 0; i--) {
+        const sp = sparksRef.current[i];
+        sp.ageMs += dtMs;
+        if (sp.ageMs >= sp.maxAgeMs) {
+          sparksRef.current.splice(i, 1);
+          continue;
+        }
+        sp.vy += sp.gravity * step;
+        sp.vx *= Math.pow(0.94, step);
+        sp.x += sp.vx * step;
+        sp.y += sp.vy * step;
+
+        ctx.globalAlpha = 1 - sp.ageMs / sp.maxAgeMs;
+        ctx.fillStyle = sp.color;
+        ctx.fillRect(Math.round(sp.x), Math.round(sp.y), sp.size, sp.size);
+      }
+
+      // H. Faint radial shockwave rings
+      for (let i = shockwaveRingsRef.current.length - 1; i >= 0; i--) {
+        const ring = shockwaveRingsRef.current[i];
+        ring.age += step;
+        if (ring.age >= ring.maxAge) {
+          shockwaveRingsRef.current.splice(i, 1);
+          continue;
+        }
+        const t = ring.age / ring.maxAge;
+        const r = 8 + (ring.maxRadius - 8) * (1 - Math.pow(1 - t, 2));
+        ctx.globalAlpha = (1 - t) * 0.42;
+        ctx.strokeStyle = ring.color;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(ring.x, ring.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
       ctx.globalAlpha = 1;
     };
 
@@ -472,75 +948,284 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
 
     return () => {
       cancelAnimationFrame(rafId);
+      unsubscribeShockwave();
       resizeObserver.disconnect();
       io.disconnect();
     };
-  }, [reducedMotion]);
+  }, [pushShockwave, reducedMotion, spawnSparks]);
+
+  // Drag handlers from WarriorBuddy
+  const handleDragStart = useCallback(() => {
+    setIsDragging(true);
+    setIsDropping(false);
+  }, []);
+
+  const handleDragMove = useCallback((nextCenterPx: number, nextY: number) => {
+    const w = sizeRef.current.width || 690;
+    const h = sizeRef.current.height || 208;
+    const clamped = clampWarriorFloorPos(nextCenterPx, nextY, w, h);
+    setWarriorXPct(clamped.xPct);
+    setWarriorY(clamped.y);
+  }, []);
+
+  const handleDragEnd = useCallback(
+    (releaseCenterPx: number, releaseY: number) => {
+      const w = sizeRef.current.width || 690;
+      const h = sizeRef.current.height || 208;
+      const clamped = clampWarriorFloorPos(releaseCenterPx, releaseY, w, h);
+      const liftDist = Math.abs(clamped.y);
+      const duration = Math.round(Math.min(280, Math.max(180, 180 + liftDist * 1.1)));
+
+      setIsDragging(false);
+      setDropDurationMs(duration);
+      setIsDropping(true);
+      setWarriorXPct(clamped.xPct);
+
+      requestAnimationFrame(() => {
+        setWarriorY(0);
+      });
+
+      scheduleTimer(() => {
+        setIsDropping(false);
+        emitMotionEvent("warrior-drop", { label: activeWarriorRef.current });
+        pushShockwave(clamped.centerPx, h - 6, 140, 6.2);
+        spawnSparks(
+          clamped.centerPx,
+          h - 4,
+          10,
+          activeWarriorRef.current === "berserker"
+            ? BERSERKER_PALETTE
+            : GUNSLINGER_PALETTE,
+          3.4
+        );
+      }, duration);
+    },
+    [pushShockwave, scheduleTimer, spawnSparks]
+  );
+
+  // Empty-banner click -> shoot or slash exact (targetX, targetY)
+  const handleBannerClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (ambushState || isDragging) return;
+    const targetEl = e.target;
+    if (
+      targetEl instanceof Element &&
+      targetEl.closest('[data-warrior-buddy="true"]')
+    ) {
+      return;
+    }
+
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const targetX = e.clientX - rect.left;
+    const targetY = e.clientY - rect.top;
+    const w = rect.width;
+    const h = rect.height;
+    const charSize = getCharSizePx(w);
+
+    const clamped = clampWarriorFloorPos(
+      (warriorXPct / 100) * w,
+      warriorY,
+      w,
+      h
+    );
+    const facing: WarriorFacing = targetX >= clamped.centerPx ? "right" : "left";
+    const originX = clamped.centerPx + (facing === "right" ? charSize * 0.25 : -charSize * 0.25);
+    const originY = h - charSize * 0.46 + clamped.y;
+
+    actionCounterRef.current += 1;
+    const id = actionCounterRef.current;
+
+    if (activeWarrior === "gunslinger") {
+      emitMotionEvent("warrior-banner-shoot", { label: "banner-shoot" });
+      setBannerAction({ id, kind: "shoot", targetX, targetY, facing });
+      if (!reducedMotion) {
+        projectilesRef.current.push({
+          kind: "bullet",
+          startX: originX,
+          startY: originY,
+          targetX,
+          targetY,
+          ageMs: 0,
+          maxAgeMs: 110,
+          impacted: false,
+        });
+      }
+      return;
+    }
+
+    // Berserker: slash wave, or dash directly along floor if clicked low
+    emitMotionEvent("warrior-banner-slash", { label: "banner-slash" });
+    if (targetY > h * 0.65) {
+      const dashClamped = clampWarriorFloorPos(targetX, 0, w, h);
+      setWarriorXPct(dashClamped.xPct);
+    }
+    setBannerAction({ id, kind: "slash", targetX, targetY, facing });
+    if (!reducedMotion) {
+      projectilesRef.current.push({
+        kind: "slash",
+        startX: originX,
+        startY: originY,
+        targetX,
+        targetY,
+        ageMs: 0,
+        maxAgeMs: 120,
+        impacted: false,
+      });
+    }
+  };
+
+  // Clicks 1 & 2 on character -> banner-contained fourth-wall strike
+  const handleFourthWallAttack = useCallback(
+    (kind: "slash" | "shot", originX: number, originY: number) => {
+      fourthWallCounterRef.current += 1;
+      const id = fourthWallCounterRef.current;
+      setFourthWall({ id, kind, originX, originY });
+
+      if (!reducedMotion) {
+        shakeCounterRef.current += 1;
+        setBannerShake({ key: shakeCounterRef.current, amp: 4 });
+        pushShockwave(
+          originX,
+          originY,
+          210,
+          9.0,
+          kind === "slash" ? "#EF4444" : "#F59E0B"
+        );
+      }
+
+      scheduleTimer(() => {
+        setFourthWall((cur) => (cur?.id === id ? null : cur));
+      }, kind === "slash" ? 1600 : 1800);
+    },
+    [pushShockwave, reducedMotion, scheduleTimer]
+  );
+
+  // Click 3 on character -> 1.35s dramatic ambush elimination swap
+  const handleStartAmbushSwap = useCallback(
+    (from: WarriorId, to: WarriorId, currentXPct: number) => {
+      const w = sizeRef.current.width || 690;
+      const h = sizeRef.current.height || 208;
+      const charSize = getCharSizePx(w);
+      const clampedTarget = clampWarriorFloorPos((currentXPct / 100) * w, 0, w, h);
+
+      const attackerXPct =
+        to === "gunslinger" ? (clampedTarget.xPct > 55 ? 24 : 78) : clampedTarget.xPct;
+      const attackerCenterX = (attackerXPct / 100) * w;
+      const facingToTarget: WarriorFacing =
+        attackerCenterX <= clampedTarget.centerPx ? "right" : "left";
+
+      setAmbushState({
+        from,
+        to,
+        phase: 1,
+        targetXPct: clampedTarget.xPct,
+        attackerXPct,
+        facingToTarget,
+      });
+
+      // Phase 2 (260ms): Incoming warrior drops in and strikes!
+      scheduleTimer(() => {
+        emitMotionEvent("warrior-ambush-kill", { label: `${from}->${to}` });
+        setAmbushState((prev) => (prev ? { ...prev, phase: 2 } : null));
+
+        if (!reducedMotion && to === "gunslinger") {
+          projectilesRef.current.push({
+            kind: "bullet",
+            startX: attackerCenterX,
+            startY: h * 0.42,
+            targetX: clampedTarget.centerPx,
+            targetY: h - charSize * 0.52,
+            ageMs: 0,
+            maxAgeMs: 140,
+            impacted: false,
+          });
+        }
+      }, 260);
+
+      // Phase 3 (560ms): Outgoing warrior flashes, disintegrates, banner rattles
+      scheduleTimer(() => {
+        setAmbushState((prev) => (prev ? { ...prev, phase: 3 } : null));
+        if (!reducedMotion) {
+          const hitY = h - charSize * 0.52;
+          if (to === "berserker") {
+            shakeCounterRef.current += 1;
+            setBannerShake({ key: shakeCounterRef.current, amp: 5 });
+            pushShockwave(clampedTarget.centerPx, h - 10, 260, 11.5, "#EF4444");
+            spawnSparks(
+              clampedTarget.centerPx,
+              hitY,
+              26,
+              ["#A1A1AA", "#E4E4E7", "#F59E0B", "#18181B"],
+              7.2
+            );
+          } else {
+            pushShockwave(clampedTarget.centerPx, hitY, 220, 9.5, "#F59E0B");
+            spawnSparks(
+              clampedTarget.centerPx,
+              hitY,
+              26,
+              ["#EF4444", "#DC2626", "#F59E0B", "#52525B"],
+              6.6
+            );
+          }
+        }
+      }, 560);
+
+      // Phase 4 (980ms): Winner takes over & lands at target spot
+      scheduleTimer(() => {
+        setWarriorXPct(clampedTarget.xPct);
+        setWarriorY(0);
+        onWarriorChange(to);
+        setAmbushState((prev) => (prev ? { ...prev, phase: 4 } : null));
+      }, 980);
+
+      // End (1350ms): Unlock input cleanly
+      scheduleTimer(() => {
+        setAmbushState(null);
+      }, 1350);
+    },
+    [onWarriorChange, pushShockwave, reducedMotion, scheduleTimer, spawnSparks]
+  );
 
   const isBerserker = activeWarrior === "berserker";
+  const bannerW = bannerSize.width || 690;
+  const charSize = getCharSizePx(bannerW);
+  const attackerLeftPx = ambushState
+    ? clampWarriorFloorPos((ambushState.attackerXPct / 100) * bannerW, 0, bannerW, bannerSize.height || 208).leftPx
+    : 0;
 
   return (
-    <div
+    <motion.div
       ref={containerRef}
       data-hero-banner="true"
       data-banner-warrior={activeWarrior}
-      className="relative h-44 sm:h-52 rounded-xl overflow-hidden border border-white/[0.08] bg-[#08080A]"
+      data-ambush-phase={ambushState?.phase ?? "none"}
+      onClick={handleBannerClick}
+      animate={
+        bannerShake && !reducedMotion
+          ? {
+              x: [
+                0,
+                -bannerShake.amp,
+                bannerShake.amp,
+                -bannerShake.amp * 0.6,
+                bannerShake.amp * 0.5,
+                0,
+              ],
+              y: [
+                0,
+                bannerShake.amp * 0.7,
+                -bannerShake.amp * 0.7,
+                bannerShake.amp * 0.4,
+                0,
+              ],
+            }
+          : { x: 0, y: 0 }
+      }
+      transition={{ duration: 0.3, ease: "easeOut" }}
+      className="relative h-44 sm:h-52 rounded-xl overflow-hidden border border-white/[0.08] bg-[#08080A] cursor-crosshair"
     >
-      {/* Synced Dual-Character Banner Artwork */}
-      <AnimatePresence mode="sync" initial={false}>
-        {isBerserker ? (
-          <motion.div
-            key="banner-berserker"
-            initial={reducedMotion ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={reducedMotion ? undefined : { opacity: 0 }}
-            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute inset-0"
-          >
-            <Image
-              src="/banners/berserker-banner.png"
-              alt="Crimson Berserker blueprint banner"
-              fill
-              priority
-              sizes="(max-width: 640px) 100vw, 740px"
-              className="object-cover object-[24%_18%] sm:object-[0%_16%] scale-[1.03] origin-top-left select-none pointer-events-none"
-            />
-          </motion.div>
-        ) : (
-          <motion.div
-            key="banner-gunslinger"
-            initial={reducedMotion ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={reducedMotion ? undefined : { opacity: 0 }}
-            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute inset-0"
-          >
-            <Image
-              src="/banners/gunslinger-banner.png"
-              alt="Outlaw Gunslinger blueprint banner"
-              fill
-              priority
-              sizes="(max-width: 640px) 100vw, 740px"
-              className="object-cover object-[100%_8%] scale-[1.03] origin-top-right select-none pointer-events-none"
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Seamless Dark Edge Vignette & Corner Mark Mask */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-r from-[#08080A]/60 via-transparent to-[#08080A]/80"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-t from-[#08080A]/90 via-[#08080A]/15 to-transparent"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-10 bg-[radial-gradient(circle_at_96%_92%,#08080A_0%,#08080A_12%,transparent_28%)]"
-      />
-
       {/* Color-Matched Swap Flash Overlay */}
       <AnimatePresence>
         {flashState && !reducedMotion ? (
@@ -560,7 +1245,7 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
         ) : null}
       </AnimatePresence>
 
-      {/* 60fps Interactive Dust / Blood-Drip / Cigar-Smoke Canvas */}
+      {/* 60fps Interactive Dust / Blood-Drip / Smoke / Sightline / Decal Canvas */}
       <canvas
         ref={canvasRef}
         aria-hidden="true"
@@ -568,7 +1253,7 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
         className="pointer-events-none absolute inset-0 w-full h-full z-10"
       />
 
-      {/* Subtle Top-Corner Blueprint Coordinate HUD (positioned away from character) */}
+      {/* Subtle Corner Blueprint Coordinate HUD */}
       <div className="relative z-20 h-full flex flex-col justify-between p-3 sm:p-4 pointer-events-none">
         <div
           className={`flex items-center font-mono text-[10px] tracking-[0.16em] text-zinc-400/75 drop-shadow-[0_1px_2px_rgba(8,8,10,0.95)] ${
@@ -590,6 +1275,170 @@ export function HeroBanner({ activeWarrior, reducedMotion }: HeroBannerProps) {
           <span>BUILD · CSE &apos;27</span>
         </div>
       </div>
-    </div>
+
+      {/* Incoming Ambush Attacker Sprite (Phases 2 & 3 of Click 3 Ambush Sequence) */}
+      {ambushState && (ambushState.phase === 2 || ambushState.phase === 3) ? (
+        <motion.div
+          aria-hidden="true"
+          data-ambush-attacker={ambushState.to}
+          initial={
+            ambushState.to === "gunslinger"
+              ? { y: -110, opacity: 0.4 }
+              : { y: -135, opacity: 0.6 }
+          }
+          animate={
+            ambushState.to === "gunslinger"
+              ? { y: -14, opacity: 1 }
+              : { y: 0, opacity: 1 }
+          }
+          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          style={{
+            left: `${attackerLeftPx}px`,
+            bottom: "0px",
+            width: `${charSize}px`,
+            height: `${charSize}px`,
+          }}
+          className="pointer-events-none absolute z-20"
+        >
+          <WarriorSprite
+            warrior={ambushState.to}
+            stance={ambushState.to === "gunslinger" ? "shotgun" : "guillotine"}
+            facing={ambushState.facingToTarget}
+            idleFrame={1}
+            glintStep={0}
+            dripStep={0}
+            smokePhase={0}
+            shotFlashIdx={1}
+            reducedMotion={reducedMotion}
+            className="w-[96px] h-[96px] sm:w-[132px] sm:h-[132px]"
+          />
+        </motion.div>
+      ) : null}
+
+      {/* Interactive Pixel Warrior Buddy resting flush on the banner floor (z-20) */}
+      <WarriorBuddy
+        activeWarrior={activeWarrior}
+        warriorXPct={warriorXPct}
+        warriorY={warriorY}
+        isDragging={isDragging}
+        isDropping={isDropping}
+        dropDurationMs={dropDurationMs}
+        bannerSize={bannerSize}
+        cursorPos={cursorPos}
+        bannerAction={bannerAction}
+        ambushState={ambushState}
+        reducedMotion={reducedMotion}
+        onDragStart={handleDragStart}
+        onDragMove={handleDragMove}
+        onDragEnd={handleDragEnd}
+        onFourthWallAttack={handleFourthWallAttack}
+        onStartAmbushSwap={handleStartAmbushSwap}
+      />
+
+      {/* STRICTLY BANNER-CONTAINED Fourth-Wall Slash / Bullet-Hole Overlay (z-30) */}
+      <div
+        aria-hidden="true"
+        data-fourthwall-overlay={fourthWall?.kind ?? "none"}
+        className="pointer-events-none absolute inset-0 overflow-hidden z-30"
+      >
+        <AnimatePresence>
+          {fourthWall?.kind === "slash" ? (
+            <motion.div
+              key={`fw-slash-${fourthWall.id}`}
+              initial={{ opacity: 1 }}
+              animate={{ opacity: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 1.6, ease: "easeOut" }}
+              className="absolute inset-0"
+            >
+              {/* 140ms blade flash */}
+              <motion.div
+                initial={{ opacity: 0.75 }}
+                animate={{ opacity: 0 }}
+                transition={{ duration: 0.14, ease: "easeOut" }}
+                className="absolute inset-0 bg-gradient-to-tr from-red-600/35 via-white/25 to-red-600/35"
+              />
+              {/* Cracked-glass diagonal crimson slash scar */}
+              <svg
+                viewBox="0 0 690 208"
+                preserveAspectRatio="none"
+                className="absolute inset-0 w-full h-full"
+              >
+                <motion.path
+                  d="M 95 192 L 325 108 L 595 16"
+                  fill="none"
+                  stroke="#EF4444"
+                  strokeWidth="6"
+                  strokeLinecap="round"
+                  initial={{ pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: 0.14, ease: "easeOut" }}
+                  style={{ filter: "drop-shadow(0 0 8px rgba(239,68,68,0.9))" }}
+                />
+                <motion.path
+                  d="M 105 188 L 325 108 L 585 20"
+                  fill="none"
+                  stroke="#F8FAFC"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  initial={{ pathLength: 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: 0.12, ease: "easeOut" }}
+                />
+                {/* Glass fracture branches */}
+                <path
+                  d="M 225 144 L 196 118 M 225 144 L 246 174 M 345 101 L 316 64 M 345 101 L 382 126 M 472 58 L 448 24 M 472 58 L 508 74"
+                  fill="none"
+                  stroke="rgba(226,232,240,0.65)"
+                  strokeWidth="1.25"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </motion.div>
+          ) : null}
+
+          {fourthWall?.kind === "shot" ? (
+            <motion.div
+              key={`fw-shot-${fourthWall.id}`}
+              initial={{ opacity: 1 }}
+              animate={{ opacity: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 1.8, ease: "easeOut" }}
+              className="absolute inset-0"
+            >
+              {/* 140ms interior muzzle flash */}
+              <motion.div
+                initial={{ opacity: 0.65 }}
+                animate={{ opacity: 0 }}
+                transition={{ duration: 0.14, ease: "easeOut" }}
+                className="absolute inset-0 bg-gradient-to-br from-amber-300/35 via-amber-500/20 to-transparent"
+              />
+              {/* Radial spiderweb cracked-glass bullet-hole decal */}
+              <svg
+                viewBox={`0 0 ${bannerSize.width || 690} ${bannerSize.height || 208}`}
+                className="absolute inset-0 w-full h-full"
+              >
+                <g
+                  transform={`translate(${Math.round(fourthWall.originX)}, ${Math.round(
+                    Math.max(46, Math.min((bannerSize.height || 208) - 46, fourthWall.originY - 12))
+                  )})`}
+                >
+                  <circle cx="0" cy="0" r="7" fill="#09090B" stroke="#F59E0B" strokeWidth="2" />
+                  <circle cx="0" cy="0" r="14" fill="none" stroke="rgba(254,243,199,0.55)" strokeWidth="1" />
+                  <circle cx="0" cy="0" r="26" fill="none" stroke="rgba(226,232,240,0.35)" strokeWidth="0.9" strokeDasharray="5 4" />
+                  <path
+                    d="M 0 -7 L -6 -42 M 6 -4 L 38 -32 M 7 1 L 48 8 M 4 6 L 26 40 M -2 7 L -18 44 M -7 2 L -44 12 M -6 -3 L -38 -24"
+                    fill="none"
+                    stroke="rgba(226,232,240,0.78)"
+                    strokeWidth="1.25"
+                    strokeLinecap="round"
+                  />
+                </g>
+              </svg>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </div>
+    </motion.div>
   );
 }
