@@ -729,62 +729,8 @@ export function HeroBanner({
         ctx.restore();
       }
 
-      // D. Real-time cursor sightline & reticle (Gunslinger amber laser / Berserker crimson sight)
+      // D. Ambush Phase 1 laser / guillotine shadow telegraph
       const ambush = ambushRef.current;
-      if (pointer.active && !isDraggingRef.current && !ambush) {
-        const clamped = clampWarriorFloorPos(
-          (warriorPosRef.current.xPct / 100) * width,
-          warriorPosRef.current.y,
-          width,
-          height
-        );
-        const distFromChar = Math.hypot(
-          pointer.x - clamped.centerPx,
-          pointer.y - (height - charSize * 0.5)
-        );
-        if (distFromChar > charSize * 0.35) {
-          const sx =
-            clamped.centerPx +
-            (pointer.x >= clamped.centerPx ? charSize * 0.24 : -charSize * 0.24);
-          const sy = height - charSize * 0.46 + clamped.y;
-
-          ctx.save();
-          if (warrior === "gunslinger") {
-            ctx.globalAlpha = 0.34;
-            ctx.strokeStyle = "#F59E0B";
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(sx, sy);
-            ctx.lineTo(pointer.x, pointer.y);
-            ctx.stroke();
-
-            ctx.globalAlpha = 0.85;
-            ctx.fillStyle = "#FEF3C7";
-            ctx.fillRect(Math.round(pointer.x) - 1, Math.round(pointer.y) - 1, 3, 3);
-            ctx.strokeStyle = "#F59E0B";
-            ctx.beginPath();
-            ctx.arc(pointer.x, pointer.y, 6, 0, Math.PI * 2);
-            ctx.stroke();
-          } else {
-            ctx.globalAlpha = 0.28;
-            ctx.strokeStyle = "#EF4444";
-            ctx.setLineDash([4, 4]);
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(sx, sy);
-            ctx.lineTo(pointer.x, pointer.y);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            ctx.globalAlpha = 0.78;
-            ctx.fillStyle = "#EF4444";
-            ctx.fillRect(Math.round(pointer.x) - 1, Math.round(pointer.y) - 1, 3, 3);
-          }
-          ctx.restore();
-        }
-      }
-
-      // E. Ambush Phase 1 laser / guillotine shadow telegraph
       if (ambush && ambush.phase === 1) {
         const targetX = clampWarriorFloorPos(
           (ambush.targetXPct / 100) * width,
@@ -1245,7 +1191,7 @@ export function HeroBanner({
         ) : null}
       </AnimatePresence>
 
-      {/* 60fps Interactive Dust / Blood-Drip / Smoke / Sightline / Decal Canvas */}
+      {/* 60fps Interactive Dust / Blood-Drip / Smoke / Decal Canvas */}
       <canvas
         ref={canvasRef}
         aria-hidden="true"
@@ -1253,28 +1199,12 @@ export function HeroBanner({
         className="pointer-events-none absolute inset-0 w-full h-full z-10"
       />
 
-      {/* Subtle Corner Blueprint Coordinate HUD */}
-      <div className="relative z-20 h-full flex flex-col justify-between p-3 sm:p-4 pointer-events-none">
-        <div
-          className={`flex items-center font-mono text-[10px] tracking-[0.16em] text-zinc-400/75 drop-shadow-[0_1px_2px_rgba(8,8,10,0.95)] ${
-            isBerserker ? "justify-end" : "justify-between"
-          }`}
-        >
-          {isBerserker ? (
-            <span>FIG.01 // BERSERKER</span>
-          ) : (
-            <span className="inline-flex items-center gap-3">
-              <span>FIG.01 // GUNSLINGER</span>
-              <span className="hidden sm:inline text-zinc-500/75">
-                26.9124° N, 75.7873° E
-              </span>
-            </span>
-          )}
+      {/* Subtle Corner Coordinate Marker */}
+      {!isBerserker ? (
+        <div className="relative z-20 p-3 sm:p-4 pointer-events-none font-mono text-[10px] tracking-[0.16em] text-zinc-500/75 drop-shadow-[0_1px_2px_rgba(8,8,10,0.95)]">
+          <span className="hidden sm:inline">26.9124° N, 75.7873° E</span>
         </div>
-        <div className="flex items-center justify-end font-mono text-[10px] tracking-[0.16em] text-zinc-500/70 drop-shadow-[0_1px_2px_rgba(8,8,10,0.95)]">
-          <span>BUILD · CSE &apos;27</span>
-        </div>
-      </div>
+      ) : null}
 
       {/* Incoming Ambush Attacker Sprite (Phases 2 & 3 of Click 3 Ambush Sequence) */}
       {ambushState && (ambushState.phase === 2 || ambushState.phase === 3) ? (

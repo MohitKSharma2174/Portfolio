@@ -638,60 +638,6 @@ export function WarriorBuddy({
           </motion.span>
         </span>
       </button>
-
-      {/* Discoverable Swap / Interaction Hint Tag cleanly above character */}
-      {!isDragging && !isAmbushing ? (
-        <span
-          aria-hidden="true"
-          data-warrior-hint="true"
-          className={`pointer-events-none select-none absolute -top-5 sm:-top-4 z-30 inline-flex items-center gap-1.5 text-[9.5px] sm:text-[10px] font-mono px-1.5 py-0.5 rounded border whitespace-nowrap leading-none transition-colors duration-200 ${
-            clamped.xPct > 55 ? "right-0" : "left-0"
-          } ${
-            clickCount === 2
-              ? isBerserker
-                ? "bg-[#1C0A0C]/95 border-red-500/70 text-red-300 shadow-[0_0_12px_rgba(239,68,68,0.22)]"
-                : "bg-[#1A1308]/95 border-amber-500/70 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.22)]"
-              : "bg-[#101014]/95 border-white/15 text-zinc-400"
-          }`}
-        >
-          {clickCount === 0 ? (
-            <>
-              <span>
-                {meta.label} · {meta.indexLabel}
-              </span>
-              <span className="inline-flex items-center gap-[3px]">
-                {[1, 2].map((idx) => {
-                  const filled = idx === meta.indexNum;
-                  return (
-                    <span
-                      key={idx}
-                      className={`w-[4px] h-[4px] rounded-full ${
-                        filled
-                          ? isBerserker
-                            ? "bg-red-500"
-                            : "bg-amber-400"
-                          : "border border-zinc-500"
-                      }`}
-                    />
-                  );
-                })}
-              </span>
-              {isHovered ? (
-                <span className="hidden sm:inline text-zinc-300">
-                  <span className="text-zinc-600 mr-1">·</span>
-                  drag or click ×3
-                </span>
-              ) : null}
-            </>
-          ) : clickCount === 1 ? (
-            <span className={reducedMotion ? "" : "animate-pulse"}>
-              2 more to ambush
-            </span>
-          ) : (
-            <span>click to ambush →</span>
-          )}
-        </span>
-      ) : null}
     </div>
   );
 }

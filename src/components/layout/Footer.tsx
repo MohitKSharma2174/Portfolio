@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { ArrowUp } from "lucide-react";
 import { PORTFOLIO } from "@/data/portfolio";
 import { emitMotionEvent } from "@/lib/motionEvents";
@@ -62,13 +61,6 @@ export function Footer() {
             <span>BACK TO TOP</span>
           </button>
         </div>
-      </div>
-
-      <div className="mt-3 pt-3 border-t border-white/[0.04] flex items-center justify-between text-[10px] font-mono text-[#63636E]">
-        <span>SYS.BLUEPRINT // PHASE 4</span>
-        <Link href="/projects" className="hover:text-[#A1A1AA] transition-colors">
-          ARCHIVE INDEX ({PORTFOLIO.projects.length})
-        </Link>
       </div>
     </footer>
   );
